@@ -587,7 +587,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         </DropdownMenu>
       </div>
 
-      <div className="panel flex flex-wrap items-center gap-2 p-4 animate-rise-in [animation-delay:80ms]" aria-label="What is written">
+      <div className="flex flex-wrap items-center gap-2 animate-rise-in [animation-delay:80ms]" aria-label="What is written">
         <Select
           value={settings.instrument}
           onValueChange={(value) => {
@@ -827,10 +827,8 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         isVideoFile(project.sourceName) ? (
           <video ref={setMedia} controls src={mediaUrl} className="w-full max-h-72 rounded-2xl bg-black border" aria-label="Original recording" />
         ) : (
-          <div className="panel flex items-center gap-4 py-2 pl-5 pr-2">
-            <span className="shrink-0 text-xs uppercase tracking-widest text-muted-foreground">Original recording</span>
-            <audio ref={setMedia} controls src={mediaUrl} className="h-10 min-w-0 flex-1" aria-label="Original recording" />
-          </div>
+          // No controls of its own: the player's Original button plays it, with the score following.
+          <audio ref={setMedia} src={mediaUrl} preload="auto" className="hidden" aria-label="Original recording" />
         )
       ) : (
         <p className="text-sm text-muted-foreground">

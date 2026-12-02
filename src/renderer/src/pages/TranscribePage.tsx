@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ShieldCheck } from 'lucide-react';
 import AboutAi from '@/components/AboutAi';
-import FeatureGrid from '@/components/FeatureGrid';
 import InstrumentPicker from '@/components/InstrumentPicker';
 import IsolateControl from '@/components/IsolateControl';
 import SampleTracks from '@/components/SampleTracks';
@@ -202,16 +201,6 @@ const TranscribePage = () => {
           Famous public-domain pieces, played by TaBello's own synthesizer.
         </p>
         <SampleTracks onTry={trySample} disabled={busy} instrument={instrument} />
-      </section>
-
-      <section className="panel p-6 mt-10 animate-rise-in [animation-delay:260ms]" aria-labelledby="features-heading">
-        <h2 id="features-heading" className="text-sm uppercase tracking-widest text-muted-foreground mb-1">
-          What TaBello writes for you
-        </h2>
-        <p className="text-sm text-muted-foreground mb-4">
-          Everything below is automatic, and every choice can be changed on the project page.
-        </p>
-        <FeatureGrid />
       </section>
     </div>
   );

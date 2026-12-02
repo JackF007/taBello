@@ -15,4 +15,6 @@ TaBello turns audio and video recordings into guitar, bass and ukulele tabs, on 
 - **Edit by taking the notes**: drag them on the staff or the tab, choose their value, move them
   elsewhere on the neck; save versions of your edits and go back to any of them.
 - **Export** to Guitar Pro 7, MIDI or alphaTex.
+- A file with no music in it (speech, noise, silence) is refused with an explanation, and a
+  transcription with very few notes says so.
 - Installers for Windows and Linux; macOS builds return once they can be signed.
