@@ -254,6 +254,9 @@ test('transcribes a video into a playable, exportable score', async () => {
   // Unsaved changes are kept when leaving the project, and asked about before opening another version.
   // (alphaTab draws only the part of the score in sight: back to its top for its first note.)
   const toScoreTop = async () => {
+    // A menu just used gives the focus back to its button (at the top of the page) once it has
+    // closed, scrolling there: let it finish before scrolling down.
+    await expect(page.getByRole('menu')).toHaveCount(0);
     await page.evaluate(() => {
       const surface = document.querySelector('.at-surface')!;
       surface.closest('.overflow-y-auto')?.scrollTo(0, 0);
