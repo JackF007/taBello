@@ -707,20 +707,20 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
       {/* The player's controls, the selected note and the neck stay in sight under the app's header,
           while the score scrolls with the page under them. */}
       <div ref={stickyRef} className="sticky top-[var(--header-h,57px)] z-30 bg-card/95 backdrop-blur-md">
-      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
+      <div className="flex flex-wrap items-center gap-1.5 border-b px-3 py-1.5">
         <Button
           onClick={() => apiRef.current?.playPause()}
           disabled={!isPlayerReady}
           aria-label={isPlaying ? 'Pause' : 'Play'}
-          className="btn-fire h-9 rounded-full px-5 text-sm"
+          className="btn-fire h-8 rounded-full px-4 text-xs"
         >
-          {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+          {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           <span className="ml-1">{isPlaying ? 'Pause' : 'Play'}</span>
         </Button>
         <Button
           variant="outline"
           size="icon"
-          className="h-9 w-9 rounded-full"
+          className="h-8 w-8 rounded-full"
           onClick={() => {
             apiRef.current?.stop();
             setPlaying([]);
@@ -728,7 +728,7 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
           disabled={!isPlayerReady}
           aria-label="Stop"
         >
-          <Square className="h-3.5 w-3.5" />
+          <Square className="h-3 w-3" />
         </Button>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -738,7 +738,7 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
                 onPressedChange={toggleLoop}
                 aria-label="Loop"
                 disabled={!isPlayerReady}
-                className="h-9 rounded-full px-3 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
+                className="h-8 rounded-full px-2.5 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
               >
                 <Repeat className="h-3.5 w-3.5 mr-1" /> Loop
               </Toggle>
@@ -747,8 +747,8 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
           <TooltipContent>Loop the selected bars (drag across bars in the score), or the whole piece</TooltipContent>
         </Tooltip>
         {hasRange && (
-          <Button variant="ghost" size="sm" className="h-8 rounded-full px-2.5 text-xs text-gh-blue" onClick={clearRange}>
-            <X className="h-3.5 w-3.5 mr-1" /> Clear loop range
+          <Button variant="ghost" size="sm" className="h-7 rounded-full px-2 text-xs text-gh-blue" onClick={clearRange}>
+            <X className="h-3.5 w-3.5 mr-1" /> Clear loop
           </Button>
         )}
         <Tooltip>
@@ -759,7 +759,7 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
                 onPressedChange={toggleMetronome}
                 aria-label="Metronome"
                 disabled={!isPlayerReady || isOriginal}
-                className="h-9 rounded-full px-3 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
+                className="h-8 rounded-full px-2.5 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
               >
                 <Timer className="h-3.5 w-3.5 mr-1" /> Metronome
               </Toggle>
@@ -775,7 +775,7 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
                 onPressedChange={toggleCountIn}
                 aria-label="Count-in"
                 disabled={!isPlayerReady || isOriginal}
-                className="h-9 rounded-full px-3 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
+                className="h-8 rounded-full px-2.5 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
               >
                 <Hourglass className="h-3.5 w-3.5 mr-1" /> Count-in
               </Toggle>
@@ -791,7 +791,7 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
                   pressed={showNeck}
                   onPressedChange={setShowNeck}
                   aria-label="Neck"
-                  className="h-9 rounded-full px-3 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
+                  className="h-8 rounded-full px-2.5 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
                 >
                   <Guitar className="h-3.5 w-3.5 mr-1" /> Neck
                 </Toggle>
@@ -801,8 +801,8 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
           </Tooltip>
         )}
         {controls}
-        <Equalizer active={isPlaying} className="h-5 ml-0.5" />
-        <div className="flex flex-wrap items-center gap-2 ml-auto text-xs text-muted-foreground">
+        <Equalizer active={isPlaying} className="h-4 ml-0.5" />
+        <div className="flex flex-wrap items-center gap-1.5 ml-auto text-xs text-muted-foreground">
           {media && (
             <ToggleGroup
               type="single"
@@ -820,7 +820,7 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
             </ToggleGroup>
           )}
           <Select value={speed} onValueChange={changeSpeed}>
-            <SelectTrigger className="h-8 w-[82px] rounded-full text-xs" aria-label="Playback speed" title="Playback speed">
+            <SelectTrigger className="h-8 w-[72px] rounded-full text-xs px-2.5" aria-label="Playback speed" title="Playback speed">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -830,8 +830,8 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
             </SelectContent>
           </Select>
           <Select value={zoom} onValueChange={changeZoom}>
-            <SelectTrigger className="h-8 w-[84px] rounded-full text-xs gap-1" aria-label="Score zoom" title="Score zoom">
-              <ZoomIn className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden />
+            <SelectTrigger className="h-8 w-[76px] rounded-full text-xs gap-1 px-2" aria-label="Score zoom" title="Score zoom">
+              <ZoomIn className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -850,7 +850,7 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
 
       {/* Compact playback progress scrubber + bar/time counter */}
       {isPlayerReady && position.endMs > 0 && (
-        <div className="flex items-center gap-3 border-b bg-background/30 px-4 py-1.5 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-2.5 border-b bg-background/30 px-3 py-1 text-[11px] leading-none text-muted-foreground">
           <span className="tabular-nums shrink-0 font-medium text-foreground/80">
             Bar {position.currentBar} / {position.totalBars}
           </span>
@@ -874,7 +874,7 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
                 seekRatio((position.currentMs - 3000) / position.endMs);
               }
             }}
-            className="relative h-2 flex-1 cursor-pointer rounded-full bg-secondary overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="relative h-1.5 flex-1 cursor-pointer rounded-full bg-secondary overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <div className="h-full bg-gradient-to-r from-gh-orange to-gh-yellow transition-[width] duration-100" style={{ width: `${progressPct}%` }} />
           </div>
@@ -884,14 +884,9 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
         </div>
       )}
 
-      {toolbar && <div className="flex flex-wrap items-center gap-3 border-b px-4 py-2">{toolbar}</div>}
-      {notice && (
-        <p role="status" className="border-b px-4 py-2 text-sm text-gh-yellow" data-testid="score-notice">
-          {notice}
-        </p>
-      )}
+      {toolbar && <div className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">{toolbar}</div>}
       {neck && showNeck && (
-        <div className="border-b bg-[#0d0c1b] px-4 py-2">
+        <div className="border-b bg-[#0d0c1b] px-3 py-1">
           <Fretboard
             strings={neck.strings}
             colors={STRING_COLORS}
@@ -906,11 +901,6 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
             }
             onPick={neck.onPick}
           />
-          {chosen && !isPlaying && (neck.alternatives?.length ?? 0) > 0 && (
-            <p className="mt-1 text-[11px] text-muted-foreground text-center">
-              Click any dashed circle on the neck to move this note to that string.
-            </p>
-          )}
         </div>
       )}
       </div>
@@ -918,6 +908,15 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
       {error && <p role="alert" className="px-4 py-3 text-sm text-destructive">Could not render the score: {error}</p>}
 
       <div ref={scrollRef} className="relative bg-[#0d0c1b]">
+        {notice && (
+          <p
+            role="status"
+            data-testid="score-notice"
+            className="pointer-events-none absolute right-3 top-2 z-20 rounded-full border border-gh-yellow/40 bg-card/95 px-3 py-1 text-xs text-gh-yellow shadow-lg backdrop-blur"
+          >
+            {notice}
+          </p>
+        )}
         {isRendering && (
           <div className="absolute inset-x-0 top-6 z-10 flex justify-center text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 mr-2 animate-spin" /> Rendering score…

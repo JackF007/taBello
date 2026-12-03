@@ -1143,18 +1143,18 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         toolbar={
           <>
             {selected && selectedNote ? (
-              <div className="flex flex-wrap items-center gap-2 text-sm" aria-label="Selected note">
-                <span className="rounded-full bg-gh-yellow/15 px-3 py-1 font-display text-base text-gh-yellow" data-testid="selected-note-info">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs" aria-label="Selected note">
+                <span className="rounded-full bg-gh-yellow/15 px-2.5 py-0.5 font-display text-sm text-gh-yellow" data-testid="selected-note-info">
                   {pitchName(selectedNote.pitch)}
                 </span>
                 <span className="text-muted-foreground">
                   {stringLabel(selected.string)} string, fret <span data-testid="note-fret">{selectedNote.fret}</span> · bar {selected.bar + 1}
                 </span>
-                <Button variant="outline" size="icon" className="h-8 w-8 rounded-full" onClick={() => edit({ type: 'pitch', delta: -1 })} aria-label="Down a semitone" title="Down a semitone (↓)">
-                  <Minus className="h-4 w-4" />
+                <Button variant="outline" size="icon" className="h-7 w-7 rounded-full" onClick={() => edit({ type: 'pitch', delta: -1 })} aria-label="Down a semitone" title="Down a semitone (↓)">
+                  <Minus className="h-3.5 w-3.5" />
                 </Button>
-                <Button variant="outline" size="icon" className="h-8 w-8 rounded-full" onClick={() => edit({ type: 'pitch', delta: 1 })} aria-label="Up a semitone" title="Up a semitone (↑)">
-                  <Plus className="h-4 w-4" />
+                <Button variant="outline" size="icon" className="h-7 w-7 rounded-full" onClick={() => edit({ type: 'pitch', delta: 1 })} aria-label="Up a semitone" title="Up a semitone (↑)">
+                  <Plus className="h-3.5 w-3.5" />
                 </Button>
                 {span && (
                   <div className="flex items-center rounded-full border p-0.5" role="group" aria-label="Note value">
@@ -1170,9 +1170,9 @@ const ProjectEditor = ({ project }: { project: Project }) => {
                           aria-label={choice.name}
                           title={fits ? `${choice.name} (${choice.british})` : `${choice.name}: longer than the time before the next note`}
                           onClick={() => !current && setValue(choice.ticks)}
-                          className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent aria-pressed:bg-gh-yellow/20 aria-pressed:text-gh-yellow"
+                          className="flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent aria-pressed:bg-gh-yellow/20 aria-pressed:text-gh-yellow"
                         >
-                          <NoteValueIcon value={choice.value} dotted={choice.dotted} className="h-5 w-4" />
+                          <NoteValueIcon value={choice.value} dotted={choice.dotted} className="h-4 w-3.5" />
                         </button>
                       );
                     })}
@@ -1187,32 +1187,32 @@ const ProjectEditor = ({ project }: { project: Project }) => {
                         setDotted(!dotted);
                         if (next && next.ticks <= span.room + 1e-6 && Number.isInteger(next.ticks / slotTicks)) setValue(next.ticks);
                       }}
-                      className="flex h-7 w-7 items-center justify-center rounded-full text-lg font-bold leading-none text-muted-foreground hover:bg-secondary hover:text-foreground aria-pressed:bg-gh-yellow/20 aria-pressed:text-gh-yellow"
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-base font-bold leading-none text-muted-foreground hover:bg-secondary hover:text-foreground aria-pressed:bg-gh-yellow/20 aria-pressed:text-gh-yellow"
                     >
                       ·
                     </button>
                   </div>
                 )}
                 {otherPositions(selectedNote.pitch, selected.string, editContext).length > 0 && (
-                  <span className="ml-1 text-muted-foreground">Also at</span>
+                  <span className="ml-0.5 text-muted-foreground">Also at</span>
                 )}
                 {otherPositions(selectedNote.pitch, selected.string, editContext).map((other) => (
                   <Button
                     key={other.string}
                     variant="outline"
                     size="sm"
-                    className="h-8 rounded-full px-3"
+                    className="h-7 rounded-full px-2.5 text-xs"
                     onClick={() => edit({ type: 'string', string: other.string, keep: 'pitch' })}
                     title={`The same note on the ${stringLabel(other.string)} string, fret ${other.fret}`}
                   >
                     {stringLabel(other.string)} · {other.fret}
                   </Button>
                 ))}
-                <Button variant="outline" size="icon" className="h-8 w-8 rounded-full" onClick={() => edit({ type: 'delete' })} title="Delete (Del)" aria-label="Delete note">
-                  <Trash2 className="h-4 w-4" />
+                <Button variant="outline" size="icon" className="h-7 w-7 rounded-full" onClick={() => edit({ type: 'delete' })} title="Delete (Del)" aria-label="Delete note">
+                  <Trash2 className="h-3.5 w-3.5" />
                 </Button>
-                <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full" onClick={() => setSelected(null)} title="Done (Esc)" aria-label="Done">
-                  <X className="h-4 w-4" />
+                <Button variant="ghost" size="icon" className="h-7 w-7 rounded-full" onClick={() => setSelected(null)} title="Done (Esc)" aria-label="Done">
+                  <X className="h-3.5 w-3.5" />
                 </Button>
               </div>
             ) : (
@@ -1221,42 +1221,42 @@ const ProjectEditor = ({ project }: { project: Project }) => {
                 <kbd className="rounded border px-1 py-0.5 text-[10px]">←/→</kbd> step notes · drag on staff/tab to move.
               </span>
             )}
-            <div className="ml-auto flex items-center gap-1.5">
+            <div className="ml-auto flex items-center gap-1">
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-8 rounded-full px-3 text-xs" onClick={addNote}>
-                    <PlusCircle className="h-3.5 w-3.5 mr-1" /> Add note
+                  <Button variant="outline" size="sm" className="h-7 rounded-full px-2.5 text-xs" onClick={addNote} aria-label="Add note">
+                    <PlusCircle className="h-3.5 w-3.5 mr-1" /> Add
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>Insert a missing note (shortcut: A)</TooltipContent>
               </Tooltip>
               {history.length > 0 && (
-                <Button variant="ghost" size="sm" className="h-8 px-2.5 text-xs" onClick={undo} title="Undo (Ctrl+Z)">
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={undo} title="Undo (Ctrl+Z)">
                   <Undo2 className="h-3.5 w-3.5 mr-1" /> Undo
                 </Button>
               )}
               {future.length > 0 && (
-                <Button variant="ghost" size="sm" className="h-8 px-2.5 text-xs" onClick={redo} title="Redo (Ctrl+Shift+Z)">
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={redo} title="Redo (Ctrl+Shift+Z)">
                   <Redo2 className="h-3.5 w-3.5 mr-1" /> Redo
                 </Button>
               )}
               {unsaved && (
                 <>
-                  <span className="flex items-center gap-1.5 text-xs text-gh-yellow" data-testid="unsaved">
+                  <span className="flex items-center gap-1 text-xs text-gh-yellow px-1" data-testid="unsaved">
                     <span className="h-2 w-2 rounded-full bg-gh-yellow" aria-hidden /> Unsaved
                   </span>
-                  <Button variant="ghost" size="sm" className="h-8 px-2.5 text-xs" onClick={discardChanges} title={`Back to ${versionName === 'Detected' ? 'the detected notes' : versionName}`}>
+                  <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={discardChanges} title={`Back to ${versionName === 'Detected' ? 'the detected notes' : versionName}`}>
                     Discard
                   </Button>
-                  <Button size="sm" className="btn-fire h-8 rounded-full px-3.5 text-xs" onClick={() => void saveVersion()} title="Keep these notes as a new version (Ctrl+S)">
+                  <Button size="sm" className="btn-fire h-7 rounded-full px-3 text-xs" onClick={() => void saveVersion()} title="Keep these notes as a new version (Ctrl+S)">
                     <Check className="h-3.5 w-3.5 mr-1" /> Save version
                   </Button>
                 </>
               )}
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full text-muted-foreground" onClick={() => setShortcutsOpen(true)} aria-label="Keyboard shortcuts">
-                    <Keyboard className="h-4 w-4" />
+                  <Button variant="ghost" size="icon" className="h-7 w-7 rounded-full text-muted-foreground" onClick={() => setShortcutsOpen(true)} aria-label="Keyboard shortcuts">
+                    <Keyboard className="h-3.5 w-3.5" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>Keyboard shortcuts (?)</TooltipContent>
