@@ -312,3 +312,24 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* The score laid out for paper (lib/printScore.ts): only it is printed, on A4. */
+#score-print {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  body > :not(#score-print) {
+    display: none !important;
+  }
+  #score-print {
+    display: block;
+  }
+  .score-print-part {
+    break-inside: avoid;
+  }
+}

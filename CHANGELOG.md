@@ -14,7 +14,10 @@ TaBello turns audio and video recordings into guitar, bass and ukulele tabs, on 
   lighting each note as it plays, loop, slower speeds, count-in, metronome, transpose with a capo.
 - **Edit by taking the notes**: drag them on the staff or the tab, choose their value, move them
   elsewhere on the neck; save versions of your edits and go back to any of them.
-- **Export** to Guitar Pro 7, MIDI or alphaTex.
+- **Export** a PDF (notation and tab on A4, to print or read on a tablet), or to Guitar Pro 7, MIDI
+  or alphaTex.
+- **Tips at the first start**: a short tour of the start page and of the first project; *Show the
+  tips again* in the footer. How it all works, for the technically curious, is in `docs/`.
 - A file with no music in it (speech, noise, silence) is refused with an explanation, and a
   transcription with very few notes says so.
 - Installers for Windows and Linux; macOS builds return once they can be signed.

@@ -1,7 +1,7 @@
 # Builds installers on GitHub's free runners and attaches them to a draft GitHub Release.
 # Trigger: push a tag matching the package.json version, e.g. `git tag v0.1.0 && git push origin v0.1.0`.
 #
-# Signing is optional (see docs/RELEASING.md): without the certificates below the installers are
+# Signing is optional: without the certificates below the installers are
 # built as before (Windows unsigned) and Windows warns on first launch. With them, Windows builds are
 # signed by SignPath (free for open-source projects) so SmartScreen stops blocking them.
 #
@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Add `macos-latest` back once the Apple Developer ID is ready (see docs/RELEASING.md).
+        # Add `macos-latest` back once the Apple Developer ID is ready.
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:

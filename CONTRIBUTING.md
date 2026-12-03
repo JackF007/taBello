@@ -73,8 +73,8 @@ Optional env vars: `GUITARSET_LIMIT=20`, `GUITARSET_FILTER=solo`. It reports not
 
 ## Releases
 
-Pushing a version tag builds the installers on GitHub Actions; the steps and the optional code signing
-are in [docs/RELEASING.md](docs/RELEASING.md).
+Releases are made by the maintainer: pushing a version tag builds the installers on GitHub Actions
+(`.github/workflows/release.yml`) as a draft, published once checked.
 
 ## License
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { tabello } from '@/lib/api';
 import { usePreferences } from '@/lib/preferences';
-import { REPORT_URL, type AppInfo } from '../../../shared/ipc';
+import { DOCS_URL, REPORT_URL, type AppInfo } from '../../../shared/ipc';
 
 const link = 'underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded';
 
@@ -22,6 +22,10 @@ const Footer = () => {
             Report a problem
           </a>
           <span aria-hidden>·</span>
+          <a href={DOCS_URL} target="_blank" rel="noreferrer" className={link} title="How TaBello turns a recording into a tab, for the technically curious">
+            How it works
+          </a>
+          <span aria-hidden>·</span>
           <button type="button" className={link} onClick={() => void tabello?.openLogFolder()} title="The log of errors, to attach to a report (it stays on your computer)">
             Show the log
           </button>
@@ -35,6 +39,15 @@ const Footer = () => {
                 title="At startup, TaBello asks GitHub whether a newer version is out (nothing else is sent)"
               >
                 Check for updates: {preferences.checkForUpdates ? 'on' : 'off'}
+              </button>
+              <span aria-hidden>·</span>
+              <button
+                type="button"
+                className={link}
+                onClick={() => updatePreferences({ toursSeen: [] })}
+                title="The short tour of each page, shown at the first start"
+              >
+                Show the tips again
               </button>
               <span aria-hidden>·</span>
               <button

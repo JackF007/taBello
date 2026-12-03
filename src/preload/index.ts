@@ -33,6 +33,7 @@ const api: TabelloApi = {
   loadNoteVersion: (id, versionId) => ipcRenderer.invoke(IpcChannels.loadNoteVersion, id, versionId),
   deleteProject: (id) => ipcRenderer.invoke(IpcChannels.deleteProject, id),
   exportFile: (request) => ipcRenderer.invoke(IpcChannels.exportFile, request),
+  printScorePdf: () => ipcRenderer.invoke(IpcChannels.printScorePdf),
 
   getSeparationModel: () => ipcRenderer.invoke(IpcChannels.separationModelStatus),
   downloadSeparationModel: () => ipcRenderer.invoke(IpcChannels.downloadSeparationModel),

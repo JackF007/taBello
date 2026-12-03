@@ -27,6 +27,7 @@ import * as projects from './projects';
 import * as transcription from './transcription/service';
 
 const EXPORT_FILTERS: Record<ExportFormat, Electron.FileFilter> = {
+  pdf: { name: 'PDF document', extensions: ['pdf'] },
   midi: { name: 'MIDI file', extensions: ['mid'] },
   gp: { name: 'Guitar Pro 7', extensions: ['gp'] },
   alphatex: { name: 'alphaTex', extensions: ['alphatex', 'txt'] },
@@ -306,6 +307,17 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean): voi
   handle(IpcChannels.deleteProject, async (_event, id: unknown): Promise<IpcResult<void>> => {
     const deleted = typeof id === 'string' && (await projects.deleteProject(id));
     return deleted ? { ok: true, value: undefined } : fail('not-found', 'This project no longer exists.');
+  });
+
+  // The page lays the score out for paper first (#score-print, shown only in print). Printing to PDF
+  // needs no dialog and no other window: the sender's own page, in A4, as its print styles set it.
+  handle(IpcChannels.printScorePdf, async (event): Promise<IpcResult<Uint8Array>> => {
+    try {
+      const pdf = await event.sender.printToPDF({ printBackground: false, preferCSSPageSize: true });
+      return { ok: true, value: new Uint8Array(pdf) };
+    } catch (error) {
+      return fail('failed', `Could not make the PDF: ${error instanceof Error ? error.message : String(error)}`);
+    }
   });
 
   handle(IpcChannels.exportFile, async (event, payload: unknown): Promise<IpcResult<string | null>> => {
