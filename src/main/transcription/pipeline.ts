@@ -274,8 +274,6 @@ export function mergeRetriggeredNotes(notes: NoteEvent[], repicks: Set<NoteEvent
     if (previous && ((contiguous && weaker && !repicked) || (echo && !repicks.has(note)))) {
       const newEnd = Math.max(previous.start + previous.duration, note.start + note.duration);
       previous.duration = Number((newEnd - previous.start).toFixed(4));
-      if (note.slideOut !== undefined) previous.slideOut = note.slideOut;
-      if (note.vibrato) previous.vibrato = true;
       continue;
     }
     const copy = { ...note };
