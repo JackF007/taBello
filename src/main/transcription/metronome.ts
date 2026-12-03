@@ -142,12 +142,25 @@ export function removeMetronome(audio: Float32Array, rate: number): { audio: Flo
   const exact = Math.max(1, Math.round(rate * 0.001));
   const found = new Set<number>(group.map((m) => m.at));
   const others: number[] = [];
+  const allTransients = transients(hp, rate);
   const resync = (from: number): number | null => {
-    for (let at = from; at + 3 * period + length < hp.length; at++) {
+    const limit = hp.length - 3 * period - length;
+    // Check transient peaks first (fast O(transients) path) before any coarse strided fallback.
+    for (const peak of allTransients) {
+      if (peak < from || peak >= limit) continue;
+      const hit = clickAround(hpClick, clickEnergy, peak, slack * 4);
+      if (!isClick(hit.level)) continue;
+      const next = [1, 2, 3].filter((k) => isClick(clickAround(hpClick, clickEnergy, Math.round(hit.at + k * period), exact).level)).length;
+      if (next >= 2) return hit.at;
+    }
+    const stride = 32;
+    for (let at = from; at < limit; at += stride) {
       if (!isClick(level(hpClick, clickEnergy, at))) continue;
+      const hit = clickAround(hpClick, clickEnergy, at, stride);
+      if (!isClick(hit.level)) continue;
       // Two of the next three beats (one may be the accent).
-      const next = [1, 2, 3].filter((k) => isClick(clickAround(hpClick, clickEnergy, Math.round(at + k * period), exact).level)).length;
-      if (next >= 2) return at;
+      const next = [1, 2, 3].filter((k) => isClick(clickAround(hpClick, clickEnergy, Math.round(hit.at + k * period), exact).level)).length;
+      if (next >= 2) return hit.at;
     }
     return null;
   };

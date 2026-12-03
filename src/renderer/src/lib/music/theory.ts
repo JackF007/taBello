@@ -53,26 +53,37 @@ export function makeKey(tonic: number, mode: 'major' | 'minor'): Key {
 }
 
 /** Krumhansl–Schmuckler key finding over a duration- and loudness-weighted pitch-class histogram. */
-export function detectKey(notes: NoteEvent[]): Key {
+export function detectKey(notes: NoteEvent[], reentrant = false): Key {
   const histogram = new Array<number>(12).fill(0);
   for (const note of notes) histogram[note.pitch % 12] += note.duration * note.velocity;
   // A piece usually starts and ends on its tonic chord: its bass names the tonic and its third the
-  // mode. That settles keys that share most of their notes (A minor and D major or A major, when an
-  // F# chord rings long in the middle), as a listener hears the first and last chords.
+  // mode. On re-entrant tunings (high-G ukulele), the lowest pitch is not the root bass, so skip
+  // the bass-root bias there.
+  let first = Infinity;
+  let last = -Infinity;
+  for (const n of notes) {
+    if (n.start < first) first = n.start;
+    if (n.start > last) last = n.start;
+  }
+  if (!Number.isFinite(first)) [first, last] = [0, 0];
   const chordNear = (from: number, to: number) => {
+    if (reentrant) return null;
     const inside = notes.filter((n) => n.start >= from && n.start <= to);
     if (inside.length === 0) return null;
-    const bass = Math.min(...inside.map((n) => n.pitch)) % 12;
+    let lowestPitch = Infinity;
+    for (const n of inside) if (n.pitch < lowestPitch) lowestPitch = n.pitch;
+    const bass = lowestPitch % 12;
     const classes = new Set(inside.map((n) => (n.pitch - bass + 12) % 12));
     return { bass, minor: classes.has(3) && !classes.has(4), major: classes.has(4) && !classes.has(3) };
   };
-  const first = notes.length ? Math.min(...notes.map((n) => n.start)) : 0;
-  const last = notes.length ? Math.max(...notes.map((n) => n.start)) : 0;
   const ends = [chordNear(first, first + 1.5), chordNear(last - 2, last)];
   // The cadence: the bass before the final chord a fifth above it (E → A, dominant → tonic).
   const ending = ends[1];
-  const lastBasses = notes.filter((n) => n.start >= last - 6 && n.start < last - 0.1 && ending && n.pitch % 12 !== ending.bass).sort((a, b) => a.start - b.start);
-  const lowest = lastBasses.length ? Math.min(...lastBasses.map((n) => n.pitch)) : null;
+  const lastBasses = reentrant
+    ? []
+    : notes.filter((n) => n.start >= last - 6 && n.start < last - 0.1 && ending && n.pitch % 12 !== ending.bass).sort((a, b) => a.start - b.start);
+  let lowest: number | null = null;
+  for (const n of lastBasses) if (lowest === null || n.pitch < lowest) lowest = n.pitch;
   const approach = lowest === null ? null : lastBasses.filter((n) => n.pitch <= lowest + 7).at(-1)!.pitch % 12;
   const cadence = ending !== null && approach === (ending.bass + 7) % 12;
   const tonicBonus = (tonic: number, mode: 'major' | 'minor') =>
@@ -204,6 +215,32 @@ function compoundBeat(onsets: Onset[], bpm: number): TempoEstimate | null {
   return { bpm: Math.round((bpm * 2) / 3 * 10) / 10, offset };
 }
 
+/**
+ * Phase-alignment magnitude that stays accurate even when a human recording drifts in tempo or has
+ * pauses/cuts: on longer pieces, measures alignment across overlapping local windows so phase drift
+ * cannot cancel out the true beat period.
+ */
+function windowedAlignment(onsets: Onset[], period: number): number {
+  if (onsets.length === 0) return 0;
+  const span = onsets[onsets.length - 1].time - onsets[0].time;
+  const WINDOW = 14;
+  if (span <= WINDOW * 1.4) return alignment(onsets, period).magnitude;
+  const STEP = 7;
+  let weightedSum = 0;
+  let totalWeight = 0;
+  let startIdx = 0;
+  for (let t = onsets[0].time; t <= onsets[onsets.length - 1].time; t += STEP) {
+    while (startIdx < onsets.length && onsets[startIdx].time < t) startIdx++;
+    const slice: Onset[] = [];
+    for (let k = startIdx; k < onsets.length && onsets[k].time <= t + WINDOW; k++) slice.push(onsets[k]);
+    if (slice.length < 4) continue;
+    const w = slice.reduce((s, o) => s + o.weight, 0);
+    weightedSum += alignment(slice, period).magnitude * w;
+    totalWeight += w;
+  }
+  return totalWeight === 0 ? alignment(onsets, period).magnitude : weightedSum / totalWeight;
+}
+
 export function estimateTempo(notes: NoteEvent[]): TempoEstimate {
   const onsets = mergeOnsets(notes);
   if (onsets.length < 4) return { bpm: 120, offset: onsets[0]?.time ?? 0 };
@@ -213,7 +250,7 @@ export function estimateTempo(notes: NoteEvent[]): TempoEstimate {
     // Listeners tend to hear the beat around 110 BPM (log-normal prior, σ = half an octave).
     const prior = Math.exp(-0.5 * (Math.log2(bpm / 110) / 0.5) ** 2);
     const fit =
-      alignment(onsets, period).magnitude + 0.5 * alignment(onsets, period / 2).magnitude + 0.25 * alignment(onsets, period / 4).magnitude;
+      windowedAlignment(onsets, period) + 0.5 * windowedAlignment(onsets, period / 2) + 0.25 * windowedAlignment(onsets, period / 4);
     return fit * prior;
   };
 
@@ -327,8 +364,12 @@ export function detectMeter(notes: NoteEvent[], tempo: TempoEstimate, beatTimes?
     }
     return best;
   };
+  const two = accent(2);
   const three = accent(3);
   const four = accent(4);
+  if (triplets && two.ratio > 1.05 && two.ratio > three.ratio * 1.05 && four.ratio <= two.ratio * 1.05) {
+    return { meter: '6/8', barPhase: two.phase, offset };
+  }
   if (three.ratio > 1.3 && three.ratio > four.ratio * 1.15) return { meter: triplets ? '3/4-triplets' : '3/4', barPhase: three.phase, offset };
   return { ...straight, barPhase: four.ratio > 1.2 ? four.phase : 0 };
 }

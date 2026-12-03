@@ -76,7 +76,7 @@ const SwitchPartDialog = ({ project, from, to, onClose }: SwitchPartDialogProps)
             <p className="text-sm text-muted-foreground">{stages.find((s) => s.stage === progress.stage)?.label}…</p>
           </div>
         )}
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
           {running ? (
             <Button variant="outline" onClick={() => void requireApi().cancelTranscription()}>

@@ -32,5 +32,6 @@ test-results
 playwright-report
 benchmark/results
 
-# MediaPipe runtime, copied from node_modules at build time
+# Runtime assets copied from node_modules at build time
 src/renderer/public/vision/wasm
+src/renderer/public/assets

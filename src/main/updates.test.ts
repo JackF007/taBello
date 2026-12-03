@@ -46,5 +46,7 @@ describe('update check', () => {
     expect(newestRelease([lower], '0.1.0')).toEqual({ version: '0.2.0', url: lower.html_url });
     const elsewhere = { ...lower, html_url: 'https://github.com/someone/TaBello/releases/tag/v0.2.0' };
     expect(newestRelease([elsewhere], '0.1.0')).toBeNull();
+    const traversal = { ...lower, html_url: 'https://github.com/JackF007/taBello/releases/../../someone/evil' };
+    expect(newestRelease([traversal], '0.1.0')).toBeNull();
   });
 });

@@ -127,3 +127,49 @@ export function otherPositions(pitch: number, string: number, context: EditConte
     return s !== string && fret >= 0 && fret <= context.frets - context.capo ? [{ string: s, fret }] : [];
   });
 }
+
+/**
+ * All non-tied note locations in reading order (bar, beat, voice, highest string first),
+ * used for keyboard left/right note stepping.
+ */
+export function allNoteLocations(arrangement: Arrangement): NoteLocation[] {
+  const result: NoteLocation[] = [];
+  const voices = arrangement.bass ? [arrangement.bars, arrangement.bass] : [arrangement.bars];
+  for (let bar = 0; bar < arrangement.bars.length; bar++) {
+    for (let voice = 0; voice < voices.length; voice++) {
+      const beats = voices[voice][bar] ?? [];
+      for (let beat = 0; beat < beats.length; beat++) {
+        const sorted = [...beats[beat].notes].filter((n) => !n.tied).sort((a, b) => b.string - a.string);
+        for (const note of sorted) {
+          result.push({ bar, beat, string: note.string, ...(voice === 1 ? { voice } : {}) });
+        }
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * Inserts a new note into `notes` (so musicians can add notes that automatic transcription missed).
+ * Returns the updated notes array and the index of the newly inserted note, or null if unplayable.
+ */
+export function insertNote(
+  notes: NoteEvent[],
+  input: { start: number; duration: number; string: number; fret: number },
+  context: EditContext,
+): { notes: NoteEvent[]; index: number } | null {
+  if (input.string < 0 || input.string >= context.tuning.length) return null;
+  if (input.fret < 0 || input.fret > context.frets - context.capo) return null;
+  const pitch = context.tuning[input.string] + context.capo + input.fret;
+  if (pitch < 0 || pitch > 127) return null;
+  const created: NoteEvent = {
+    start: Number(Math.max(0, input.start).toFixed(4)),
+    duration: Number(Math.max(0.05, input.duration).toFixed(4)),
+    pitch,
+    velocity: 0.75,
+    string: input.string,
+    exactLength: true,
+  };
+  const next = [...notes, created];
+  return { notes: next, index: next.length - 1 };
+}

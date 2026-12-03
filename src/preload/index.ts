@@ -23,10 +23,13 @@ const api: TabelloApi = {
 
   listProjects: () => ipcRenderer.invoke(IpcChannels.listProjects),
   getProject: (id) => ipcRenderer.invoke(IpcChannels.getProject, id),
+  renameProject: (id, title) => ipcRenderer.invoke(IpcChannels.renameProject, id, title),
   updateProjectSettings: (id, settings) => ipcRenderer.invoke(IpcChannels.updateProjectSettings, id, settings),
   updateProjectNotes: (id, notes) => ipcRenderer.invoke(IpcChannels.updateProjectNotes, id, notes),
   saveProjectVision: (id, vision) => ipcRenderer.invoke(IpcChannels.saveProjectVision, id, vision),
   saveNoteVersion: (id, notes) => ipcRenderer.invoke(IpcChannels.saveNoteVersion, id, notes),
+  renameNoteVersion: (id, versionId, name) => ipcRenderer.invoke(IpcChannels.renameNoteVersion, id, versionId, name),
+  deleteNoteVersion: (id, versionId) => ipcRenderer.invoke(IpcChannels.deleteNoteVersion, id, versionId),
   loadNoteVersion: (id, versionId) => ipcRenderer.invoke(IpcChannels.loadNoteVersion, id, versionId),
   deleteProject: (id) => ipcRenderer.invoke(IpcChannels.deleteProject, id),
   exportFile: (request) => ipcRenderer.invoke(IpcChannels.exportFile, request),

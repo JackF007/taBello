@@ -65,13 +65,19 @@ function parseTimestamp(value: string): number {
 }
 
 /** Decodes the first audio stream of any FFmpeg-readable file to 32-bit float PCM (mono 22.05 kHz by default). */
-export function decodeAudio(ffmpegPath: string, inputPath: string, options: DecodeOptions = {}): Promise<Float32Array> {
+function spawnDecode(
+  ffmpegPath: string,
+  inputPath: string,
+  options: DecodeOptions = {},
+): Promise<{ chunks: Buffer[]; byteLength: number; rate: number; channels: number; maxSeconds: number }> {
   const rate = options.sampleRate ?? SAMPLE_RATE;
   const channels = options.channels ?? 1;
   const maxSeconds = options.maxSeconds ?? MAX_DURATION_SECONDS;
+  const maxBytes = Math.ceil((maxSeconds + 1) * rate * channels * 4);
   const tooLong = () => new PipelineError('too-long', `Files longer than ${maxSeconds / 60} minutes are not supported${options.maxSeconds ? ' with this option' : ' yet'}.`);
   const args = [
     '-hide_banner', '-nostdin',
+    '-protocol_whitelist', 'file,pipe',
     '-i', inputPath,
     '-map', '0:a:0', '-vn', '-sn', '-dn',
     '-ac', String(channels), '-ar', String(rate),
@@ -83,11 +89,21 @@ export function decodeAudio(ffmpegPath: string, inputPath: string, options: Deco
   return new Promise((resolve, reject) => {
     const ffmpeg = spawn(ffmpegPath, args, { signal: options.signal, windowsHide: true });
     const chunks: Buffer[] = [];
+    let byteLength = 0;
     let stderrTail = '';
     let durationSeconds: number | null = null;
     let failure: PipelineError | null = null;
 
-    ffmpeg.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+    ffmpeg.stdout.on('data', (chunk: Buffer) => {
+      if (failure) return;
+      byteLength += chunk.length;
+      if (byteLength > maxBytes) {
+        failure = tooLong();
+        ffmpeg.kill();
+        return;
+      }
+      chunks.push(chunk);
+    });
     ffmpeg.stderr.setEncoding('utf8');
     ffmpeg.stderr.on('data', (text: string) => {
       stderrTail = (stderrTail + text).slice(-4000);
@@ -125,16 +141,51 @@ export function decodeAudio(ffmpegPath: string, inputPath: string, options: Deco
         return reject(new PipelineError('failed', `FFmpeg could not read this file: ${reason}`));
       }
 
-      const bytes = Buffer.concat(chunks);
-      // Copy into a fresh, aligned buffer: Buffer.concat may return a pooled, unaligned slice.
-      const samples = new Float32Array(Math.floor(bytes.byteLength / 4));
-      new Uint8Array(samples.buffer).set(bytes.subarray(0, samples.byteLength));
-      if (samples.length === 0) return reject(new PipelineError('no-audio', 'This file does not contain any audio.'));
-      if (samples.length / channels / rate > maxSeconds) return reject(tooLong());
+      const totalSamples = Math.floor(byteLength / 4);
+      if (totalSamples === 0) return reject(new PipelineError('no-audio', 'This file does not contain any audio.'));
+      if (totalSamples / channels / rate > maxSeconds) return reject(tooLong());
       options.onProgress?.(1);
-      resolve(samples);
+      resolve({ chunks, byteLength, rate, channels, maxSeconds });
     });
   });
+}
+
+export async function decodeAudio(ffmpegPath: string, inputPath: string, options: DecodeOptions = {}): Promise<Float32Array> {
+  const { chunks, byteLength } = await spawnDecode(ffmpegPath, inputPath, options);
+  const samples = new Float32Array(Math.floor(byteLength / 4));
+  const target = new Uint8Array(samples.buffer);
+  let offset = 0;
+  for (const chunk of chunks) {
+    const take = Math.min(chunk.byteLength, target.byteLength - offset);
+    if (take <= 0) break;
+    target.set(chunk.subarray(0, take), offset);
+    offset += take;
+  }
+  return samples;
+}
+
+/** Decodes stereo audio directly into planar Float32Array channels without an intermediate interleaved copy. */
+export async function decodeStereoPlanar(
+  ffmpegPath: string,
+  inputPath: string,
+  options: Omit<DecodeOptions, 'channels'> = {},
+): Promise<{ left: Float32Array; right: Float32Array }> {
+  const { chunks, byteLength } = await spawnDecode(ffmpegPath, inputPath, { ...options, channels: 2 });
+  const frames = Math.floor(byteLength / 8);
+  const left = new Float32Array(frames);
+  const right = new Float32Array(frames);
+  let frame = 0;
+  let leftover = Buffer.alloc(0);
+  for (const chunk of chunks) {
+    const buf = leftover.length > 0 ? Buffer.concat([leftover, chunk]) : chunk;
+    const usable = buf.length - (buf.length % 8);
+    for (let i = 0; i < usable && frame < frames; i += 8, frame++) {
+      left[frame] = buf.readFloatLE(i);
+      right[frame] = buf.readFloatLE(i + 4);
+    }
+    leftover = usable < buf.length ? Buffer.from(buf.subarray(usable)) : Buffer.alloc(0);
+  }
+  return { left, right };
 }
 
 /** Where the WebAssembly binaries and the Basic Pitch model live on disk. */
@@ -157,22 +208,31 @@ function initTensorFlow(wasmDir: string): Promise<void> {
   return tfReady;
 }
 
-/** Loads the Basic Pitch model straight from disk. */
-async function loadModel(modelDir: string) {
-  const manifest = JSON.parse(await readFile(path.join(modelDir, 'model.json'), 'utf8'));
-  const [weightsGroup] = manifest.weightsManifest;
-  const weights = await readFile(path.join(modelDir, weightsGroup.paths[0]));
-  return loadGraphModel(
-    tf.io.fromMemory({
-      modelTopology: manifest.modelTopology,
-      format: manifest.format,
-      generatedBy: manifest.generatedBy,
-      convertedBy: manifest.convertedBy,
-      userDefinedMetadata: manifest.userDefinedMetadata,
-      weightSpecs: weightsGroup.weights,
-      weightData: weights.buffer.slice(weights.byteOffset, weights.byteOffset + weights.byteLength),
-    }),
-  );
+const modelCache = new Map<string, ReturnType<typeof loadGraphModel>>();
+
+/** Loads the Basic Pitch model straight from disk, cached per folder to avoid WASM leaks in batch runs. */
+function loadModel(modelDir: string) {
+  let cached = modelCache.get(modelDir);
+  if (!cached) {
+    cached = (async () => {
+      const manifest = JSON.parse(await readFile(path.join(modelDir, 'model.json'), 'utf8'));
+      const [weightsGroup] = manifest.weightsManifest;
+      const weights = await readFile(path.join(modelDir, weightsGroup.paths[0]));
+      return loadGraphModel(
+        tf.io.fromMemory({
+          modelTopology: manifest.modelTopology,
+          format: manifest.format,
+          generatedBy: manifest.generatedBy,
+          convertedBy: manifest.convertedBy,
+          userDefinedMetadata: manifest.userDefinedMetadata,
+          weightSpecs: weightsGroup.weights,
+          weightData: weights.buffer.slice(weights.byteOffset, weights.byteOffset + weights.byteLength),
+        }),
+      );
+    })();
+    modelCache.set(modelDir, cached);
+  }
+  return cached;
 }
 
 export interface DetectNotesOptions {
@@ -212,7 +272,8 @@ export function mergeRetriggeredNotes(notes: NoteEvent[], repicks: Set<NoteEvent
     // fires clearly and the pick is heard.
     const repicked = repicks.has(note) || (note.onset !== undefined && note.onset >= 0.85 && (note.attack ?? 0) >= 0.5);
     if (previous && ((contiguous && weaker && !repicked) || (echo && !repicks.has(note)))) {
-      previous.duration = Number((note.start + note.duration - previous.start).toFixed(4));
+      const newEnd = Math.max(previous.start + previous.duration, note.start + note.duration);
+      previous.duration = Number((newEnd - previous.start).toFixed(4));
       continue;
     }
     const copy = { ...note };
@@ -394,19 +455,19 @@ export async function detectNotes(recording: Float32Array, options: DetectNotesO
   // are split into new notes there — if three strings or more are struck in all, so that the stir
   // one plucked string causes in another (fingerpicking, a pinch) is not mistaken for a strum.
   const restrikes = new Set<(typeof events)[number]>();
-  const hits = events.filter((e) => (onsets[e.startFrame]?.[e.pitchMidi - 21] ?? 0) >= STRUM_HIT_ONSET).sort((a, b) => a.startFrame - b.startFrame);
+  const hits = events.filter((e) => onsetStrength(e) >= STRUM_HIT_ONSET).sort((a, b) => a.startFrame - b.startFrame);
   for (const hit of hits) {
     const t = hit.startFrame;
     const struck: { event: (typeof events)[number]; frame: number }[] = [];
     for (const ringing of events) {
-      if (ringing.pitchMidi === hit.pitchMidi || ringing.startFrame > t - 4 || ringing.startFrame + ringing.durationFrames < t + 4) continue;
+      if (restrikes.has(ringing) || ringing.pitchMidi === hit.pitchMidi || ringing.startFrame > t - FAST_NOTE_FRAMES || ringing.startFrame + ringing.durationFrames < t + 4) continue;
       // Struck together with this string before (a note of the same pitch within a strum's spread).
       const together = events.some((e) => e.pitchMidi === hit.pitchMidi && e.startFrame < t && Math.abs(e.startFrame - ringing.startFrame) <= STRUM_FRAMES);
       if (!together) continue;
       const pitch = ringing.pitchMidi - 21;
       let frame = -1;
       for (let f = t - 2; f <= t + 2; f++) if ((onsets[f]?.[pitch] ?? 0) >= STRUM_RESTRIKE_ONSET && (frame < 0 || onsets[f][pitch] > onsets[frame][pitch])) frame = f;
-      if (frame < 0) continue;
+      if (frame < 0 || frame - ringing.startFrame < FAST_NOTE_FRAMES || ringing.startFrame + ringing.durationFrames - frame < 4) continue;
       // Struck again, a string stops dying away: its activation comes back up a little.
       const before = Math.min(...frames.slice(Math.max(0, frame - 3), frame + 1).map((row) => row[pitch]));
       const after = Math.max(...frames.slice(frame, frame + 7).map((row) => row[pitch]));

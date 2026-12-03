@@ -15,7 +15,7 @@ export type HandVisionState =
  * project is opened, then kept with the project. It is only a help: where the hand is not seen, or
  * the video cannot be watched at all, the notes are placed from the sound alone, without a warning.
  */
-export function useHandVision(project: Project): HandVisionState {
+export function useHandVision(project: Project, stringCount = 6, maxFret = 19): HandVisionState {
   const queryClient = useQueryClient();
   const video = project.sourceAvailable && isVideoFile(project.sourceName);
   const [state, setState] = useState<HandVisionState>(() =>
@@ -25,13 +25,22 @@ export function useHandVision(project: Project): HandVisionState {
   useEffect(() => {
     if (project.vision || !video) return;
     const controller = new AbortController();
-    watchHand(projectMediaUrl(project.id), { signal: controller.signal, onProgress: (progress) => setState({ state: 'watching', progress }) })
+    watchHand(projectMediaUrl(project.id), {
+      signal: controller.signal,
+      stringCount,
+      maxFret,
+      onProgress: (progress) => {
+        if (!controller.signal.aborted) setState({ state: 'watching', progress });
+      },
+    })
       .then(async (vision) => {
+        if (controller.signal.aborted) return;
         setState({ state: 'done', vision });
         await requireApi().saveProjectVision(project.id, vision);
         queryClient.setQueryData<Project>(['project', project.id], (old) => (old ? { ...old, vision } : old));
       })
       .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
         if (!(error instanceof DOMException && error.name === 'AbortError')) {
           // Not kept: the next time the project opens, the video is watched again.
           console.warn('The hand could not be watched in the video', error);
@@ -39,7 +48,7 @@ export function useHandVision(project: Project): HandVisionState {
         }
       });
     return () => controller.abort();
-  }, [project.id, project.vision, video, queryClient]);
+  }, [project.id, project.vision, video, stringCount, maxFret, queryClient]);
 
   return state;
 }

@@ -19,18 +19,19 @@ describe('preferences', () => {
     expect(await readPreferences(path.join(dir, 'none'))).toEqual(DEFAULT_PREFERENCES);
     writeFileSync(path.join(dir, 'preferences.json'), '{ not json');
     expect(await readPreferences(dir)).toEqual(DEFAULT_PREFERENCES);
-    await writePreferences(dir, { checkForUpdates: false, music: true });
-    expect(await readPreferences(dir)).toEqual({ checkForUpdates: false, music: true });
+    await writePreferences(dir, { checkForUpdates: false, music: true, musicVolume: 0.2 });
+    expect(await readPreferences(dir)).toEqual({ checkForUpdates: false, music: true, musicVolume: 0.2 });
     // A preference added later keeps its default in an older file.
     writeFileSync(path.join(dir, 'preferences.json'), '{"checkForUpdates": false}');
-    expect(await readPreferences(dir)).toEqual({ checkForUpdates: false, music: true });
+    expect(await readPreferences(dir)).toEqual({ checkForUpdates: false, music: true, musicVolume: 0.35 });
   });
 
   it('accepts only known preferences from the window', () => {
-    expect(isPreferences({ checkForUpdates: false, music: false })).toBe(true);
-    expect(isPreferences({ checkForUpdates: false })).toBe(false);
-    expect(isPreferences({ checkForUpdates: 'no', music: true })).toBe(false);
-    expect(isPreferences({ checkForUpdates: true, music: true, extra: 1 })).toBe(false);
+    expect(isPreferences({ checkForUpdates: false, music: false, musicVolume: 0.5 })).toBe(true);
+    expect(isPreferences({ checkForUpdates: false, music: true })).toBe(false);
+    expect(isPreferences({ checkForUpdates: 'no', music: true, musicVolume: 0.5 })).toBe(false);
+    expect(isPreferences({ checkForUpdates: true, music: true, musicVolume: 1.5 })).toBe(false);
+    expect(isPreferences({ checkForUpdates: true, music: true, musicVolume: 0.5, extra: 1 })).toBe(false);
     expect(isPreferences(null)).toBe(false);
   });
 });

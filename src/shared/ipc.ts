@@ -16,10 +16,13 @@ export const IpcChannels = {
   transcriptionProgress: 'transcription:progress',
   listProjects: 'projects:list',
   getProject: 'projects:get',
+  renameProject: 'projects:rename',
   updateProjectSettings: 'projects:update-settings',
   updateProjectNotes: 'projects:update-notes',
   saveProjectVision: 'projects:save-vision',
   saveNoteVersion: 'projects:save-version',
+  renameNoteVersion: 'projects:rename-version',
+  deleteNoteVersion: 'projects:delete-version',
   loadNoteVersion: 'projects:load-version',
   deleteProject: 'projects:delete',
   exportFile: 'export:save-file',
@@ -54,6 +57,8 @@ export interface Preferences {
   checkForUpdates: boolean;
   /** Play the music in the menus (pages without a song). */
   music: boolean;
+  /** Volume of the menu music (0..1). */
+  musicVolume: number;
 }
 
 /** Where to report a problem (GitHub's issue forms: bug, wrong transcription). */
@@ -283,14 +288,16 @@ export interface TabelloApi {
   onTranscriptionProgress(listener: (progress: TranscriptionProgress) => void): () => void;
   listProjects(): Promise<ProjectSummary[]>;
   getProject(id: string): Promise<IpcResult<Project>>;
+  renameProject(id: string, title: string): Promise<IpcResult<ProjectSummary>>;
   updateProjectSettings(id: string, settings: ProjectSettings): Promise<IpcResult<ProjectSummary>>;
   /** Saves hand-edited notes as a draft; the notes detected by the transcription are kept. */
   updateProjectNotes(id: string, notes: NoteEvent[]): Promise<IpcResult<ProjectSummary>>;
   /** Keeps what watching the video's fretting hand found, so it is not watched again. */
   saveProjectVision(id: string, vision: HandVision): Promise<IpcResult<null>>;
-  /** Restores the notes detected by the transcription and returns them. */
   /** Saves the notes as a new version, which becomes the current one. */
   saveNoteVersion(id: string, notes: NoteEvent[]): Promise<IpcResult<{ versions: NoteVersion[]; currentVersion: string }>>;
+  renameNoteVersion(id: string, versionId: string, name: string): Promise<IpcResult<NoteVersion[]>>;
+  deleteNoteVersion(id: string, versionId: string): Promise<IpcResult<{ versions: NoteVersion[]; currentVersion: string | null }>>;
   /** Makes a version current (null: the notes as transcribed) and returns its notes. */
   loadNoteVersion(id: string, versionId: string | null): Promise<IpcResult<NoteEvent[]>>;
   deleteProject(id: string): Promise<IpcResult<void>>;

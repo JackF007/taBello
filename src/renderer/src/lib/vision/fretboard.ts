@@ -132,15 +132,15 @@ export function stringAngles(g: Gray, count = 3): number[] {
   const magnitude = new Float32Array(gx.length);
   for (let i = 0; i < gx.length; i++) magnitude[i] = Math.hypot(gx[i], gy[i]);
   const strong = percentile(magnitude, 90);
-  const bins = new Float32Array(181); // -45°..45° in half degrees
+  const bins = new Float32Array(241); // -60°..60° in half degrees
   for (let i = 0; i < gx.length; i++) {
     if (magnitude[i] < strong || magnitude[i] === 0) continue;
     // An edge runs across its gradient.
     let degrees = (Math.atan2(-gx[i], gy[i]) * 180) / Math.PI;
     if (degrees > 90) degrees -= 180;
     if (degrees <= -90) degrees += 180;
-    if (Math.abs(degrees) > 45) continue;
-    bins[Math.round((degrees + 45) * 2)] += magnitude[i];
+    if (Math.abs(degrees) > 60) continue;
+    bins[Math.round((degrees + 60) * 2)] += magnitude[i];
   }
   const smoothed = smooth(bins, 3);
   const found: number[] = [];
@@ -150,7 +150,7 @@ export function stringAngles(g: Gray, count = 3): number[] {
     // At least 3° from a direction already kept.
     if (found.every((j) => Math.abs(i - j) >= 6)) found.push(i);
   }
-  return found.map((i) => ((i / 2 - 45) * Math.PI) / 180);
+  return found.map((i) => ((i / 2 - 60) * Math.PI) / 180);
 }
 
 /** How sharp the strings are once straightened at `angle`: straight, each one falls on a single row. */
@@ -217,8 +217,8 @@ export function toStraight(p: Point, angle: number, width: number, height: numbe
   return { x: width / 2 + Math.cos(angle) * dx + Math.sin(angle) * dy, y: height / 2 - Math.sin(angle) * dx + Math.cos(angle) * dy };
 }
 
-/** Six string rows, roughly evenly spaced, among the strongest horizontal lines, and how many were seen. */
-function stringRows(g: Gray): { rows: number[]; seen: number } | null {
+/** `stringCount` string rows, roughly evenly spaced, among the strongest horizontal lines. */
+function stringRows(g: Gray, stringCount = STRINGS): { rows: number[]; seen: number } | null {
   const profile = new Float32Array(g.height);
   for (let y = 1; y < g.height - 1; y++) {
     let sum = 0;
@@ -234,12 +234,12 @@ function stringRows(g: Gray): { rows: number[]; seen: number } | null {
   let best: { score: number; rows: number[]; seen: number } | null = null;
   for (let i = 0; i < candidates.length; i++) {
     for (let j = i + 1; j < candidates.length; j++) {
-      const gap = (candidates[j] - candidates[i]) / (STRINGS - 1);
+      const gap = (candidates[j] - candidates[i]) / (stringCount - 1);
       if (gap < 6) continue;
       let score = 0;
       let seen = 0;
       const rows: number[] = [];
-      for (let k = 0; k < STRINGS; k++) {
+      for (let k = 0; k < stringCount; k++) {
         const target = candidates[i] + k * gap;
         const near = candidates.reduce((a, b) => (Math.abs(b - target) < Math.abs(a - target) ? b : a));
         if (Math.abs(near - target) > gap * 0.3) {
@@ -258,14 +258,14 @@ function stringRows(g: Gray): { rows: number[]; seen: number } | null {
 }
 
 /**
- * Whether six rows look like the strings of a neck in close-up: (nearly) all of them seen, evenly
- * spaced (the perspective spreads them a little), and filling part of the picture, not all of it
- * (lines of a window, a shelf or a video's title card do not).
+ * Whether `stringCount` rows look like the strings of a neck in close-up: (nearly) all of them seen,
+ * evenly spaced (the perspective spreads them a little), and filling part of the picture, not all of
+ * it (lines of a window, a shelf or a video's title card do not).
  */
-function looksLikeStrings({ rows, seen }: { rows: number[]; seen: number }, height: number): boolean {
-  const spread = rows[STRINGS - 1] - rows[0];
+function looksLikeStrings({ rows, seen }: { rows: number[]; seen: number }, height: number, stringCount = STRINGS): boolean {
+  const spread = rows[stringCount - 1] - rows[0];
   const gaps = rows.slice(1).map((r, i) => r - rows[i]);
-  return seen >= STRINGS - 1 && spread >= height * MIN_STRING_SPREAD && spread <= height * MAX_STRING_SPREAD && Math.max(...gaps) <= Math.min(...gaps) * 1.6;
+  return seen >= stringCount - 1 && spread >= height * MIN_STRING_SPREAD && spread <= height * MAX_STRING_SPREAD && Math.max(...gaps) <= Math.min(...gaps) * 1.6;
 }
 
 /** Fret wires: columns where a vertical edge crosses the whole band of strings. */
@@ -336,22 +336,22 @@ function fitScale(wires: number[], nut: number, width: number): { scale: number;
 }
 
 /** The neck in a frame, when it is seen close enough to tell its frets apart; null otherwise. */
-export function findNeck(g: Gray): Neck | null {
+export function findNeck(g: Gray, stringCount = STRINGS): Neck | null {
   let best: Neck | null = null;
   for (const rough of stringAngles(g)) {
-    const neck = neckAlong(g, refineAngle(g, rough));
+    const neck = neckAlong(g, refineAngle(g, rough), stringCount);
     if (neck && (!best || neck.inliers > best.inliers)) best = neck;
   }
   return best;
 }
 
-function neckAlong(g: Gray, angle: number): Neck | null {
+function neckAlong(g: Gray, angle: number, stringCount = STRINGS): Neck | null {
   const straight = straighten(g, angle);
-  const found = stringRows(straight);
-  if (!found || !looksLikeStrings(found, g.height)) return null;
+  const found = stringRows(straight, stringCount);
+  if (!found || !looksLikeStrings(found, g.height, stringCount)) return null;
   const strings = found.rows;
   const top = strings[0];
-  const bottom = strings[STRINGS - 1];
+  const bottom = strings[stringCount - 1];
   const nutBar = findNut(straight, top, bottom);
   if (!nutBar) return null;
   const wires = fretColumns(straight, top, bottom);
@@ -374,16 +374,18 @@ function neckAlong(g: Gray, angle: number): Neck | null {
 
 /**
  * The fret a fingertip presses, or null when it is off the neck (above or below the strings, on the
- * headstock, or past the 12th fret, where in a close-up it is the picking hand).
+ * headstock, or past `maxFret`).
  */
-export function fretAt(neck: Neck, tip: Point, width: number, height: number): number | null {
+export function fretAt(neck: Neck, tip: Point, width: number, height: number, maxFret = 19): number | null {
+  const count = neck.strings.length;
+  if (count < 2) return null;
   const p = toStraight(tip, neck.angle, width, height);
-  const spacing = (neck.strings[STRINGS - 1] - neck.strings[0]) / (STRINGS - 1);
-  if (p.y < neck.strings[0] - spacing * 0.7 || p.y > neck.strings[STRINGS - 1] + spacing * 0.7) return null;
+  const spacing = (neck.strings[count - 1] - neck.strings[0]) / (count - 1);
+  if (p.y < neck.strings[0] - spacing * 0.7 || p.y > neck.strings[count - 1] + spacing * 0.7) return null;
   const x = neck.mirrored ? width - 1 - p.x : p.x;
   const d = (neck.nut - x) / neck.scale;
   if (d < -0.02 || d >= 1) return null;
   // A finger presses just behind its fret wire.
   const fret = Math.floor(-12 * Math.log2(1 - Math.max(d, 1e-6))) + 1;
-  return fret <= 12 ? fret : null;
+  return fret <= maxFret ? fret : null;
 }

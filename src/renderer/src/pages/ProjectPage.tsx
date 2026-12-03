@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, Check, ChevronDown, Download, History, Loader2, Minus, Plus, Sparkles, Timer, Trash2, Undo2, X } from 'lucide-react';
 import InstrumentIcon from '@/components/InstrumentIcon';
 import NoteValueIcon from '@/components/NoteValueIcon';
-import ScoreView, { type NoteDrag } from '@/components/ScoreView';
+import ScoreView, { type NoteDrag, type ScoreViewHandle } from '@/components/ScoreView';
 import SwitchPartDialog from '@/components/SwitchPartDialog';
 import {
   AlertDialog,
@@ -17,6 +17,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -29,14 +30,15 @@ import {
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Toggle } from '@/components/ui/toggle';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useToast } from '@/hooks/use-toast';
 import { requireApi } from '@/lib/api';
 import { useMenuMusic } from '@/lib/menuMusic';
 import { useHandVision } from '@/lib/vision/useHandVision';
 import { formatDate, formatDuration, isVideoFile } from '@/lib/format';
-import { arrange, detectCapo, detectTuning, handAgreement, meterTicks } from '@/lib/music/arrange';
+import { arrange, detectCapo, detectTuning, handAgreement, isReentrantTuning, meterTicks } from '@/lib/music/arrange';
 import { matchesValue, noteSpan, tickTime, valueChoices } from '@/lib/music/length';
-import { applyEdit, findNote, locateSource, otherPositions, staffStep, type NoteEdit, type NoteLocation } from '@/lib/music/edit';
+import { allNoteLocations, applyEdit, findNote, insertNote, locateSource, otherPositions, staffStep, type NoteEdit, type NoteLocation } from '@/lib/music/edit';
 import { toAlphaTex, toMidi } from '@/lib/music/export';
 import { partNotes } from '@/lib/music/parts';
 import { toGuitarPro } from '@/lib/music/guitarPro';
@@ -52,6 +54,49 @@ const EXPORTS: { format: ExportFormat; label: string; use: string }[] = [
   { format: 'midi', label: 'MIDI (.mid)', use: 'The notes for a DAW or a notation program' },
   { format: 'alphatex', label: 'alphaTex (.alphatex)', use: 'The score as text, to edit by hand' },
 ];
+
+const SHORTCUTS: [keys: string, action: string][] = [
+  ['Space', 'Play / pause playback'],
+  ['← / →', 'Select previous / next note'],
+  ['↑ / ↓', 'Move selected note up / down a semitone'],
+  ['Alt + ↑ / ↓', 'Move selected note to another string (same pitch)'],
+  ['0 – 9', 'Type a fret number directly (two digits quickly for 10+)'],
+  ['A', 'Add a new note next to the selection (or at bar 1)'],
+  ['Delete / Backspace', 'Delete the selected note'],
+  ['Esc', 'Deselect the current note'],
+  ['Ctrl / Cmd + Z', 'Undo last edit'],
+  ['Ctrl / Cmd + Shift + Z', 'Redo edit'],
+  ['Ctrl / Cmd + S', 'Save current edits as a version'],
+  ['?', 'Open this shortcuts reference'],
+];
+
+/** Fast structural comparison of two NoteEvent arrays (avoids JSON.stringify on every edit). */
+function notesEqual(a: NoteEvent[], b: NoteEvent[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.start !== y.start ||
+      x.duration !== y.duration ||
+      x.pitch !== y.pitch ||
+      x.velocity !== y.velocity ||
+      x.string !== y.string ||
+      x.attack !== y.attack ||
+      x.onset !== y.onset ||
+      x.bend !== y.bend ||
+      x.release !== y.release ||
+      x.slideIn !== y.slideIn ||
+      x.slideOut !== y.slideOut ||
+      x.vibrato !== y.vibrato ||
+      x.exactLength !== y.exactLength
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 const clampTempo = (bpm: number) => Math.min(400, Math.max(20, Math.round(bpm * 10) / 10));
 const ordinal = (n: number) => `${n}${['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th'}`;
@@ -115,18 +160,24 @@ const stringName = (string: number, count: number) => STRING_NAMES[count - 1 - s
 const SLOT_NAMES: Record<string, string> = { '0.25': 'sixteenth', '0.5': 'eighth', '1': 'quarter' };
 
 const ProjectEditor = ({ project }: { project: Project }) => {
+  const [title, setTitle] = useState(project.title);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(project.title);
   const [settings, setSettings] = useState<ProjectSettings>(project.settings);
+  const [staffMode, setStaffMode] = useState<'both' | 'tabs' | 'score'>('both');
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [notes, setNotes] = useState<NoteEvent[]>(project.notes);
   // Versions of the notes: the one shown, and its notes. Edits are a draft (kept on disk, so nothing
   // is lost) until they are saved as a version.
   const [versions, setVersions] = useState(project.versions);
   const [currentVersion, setCurrentVersion] = useState(project.currentVersion);
   const [baseNotes, setBaseNotes] = useState(project.baseNotes);
-  const unsaved = useMemo(() => JSON.stringify(notes) !== JSON.stringify(baseNotes), [notes, baseNotes]);
+  const unsaved = useMemo(() => !notesEqual(notes, baseNotes), [notes, baseNotes]);
   const versionName = currentVersion === null ? 'Detected' : (versions.find((v) => v.id === currentVersion)?.name ?? 'Version');
   /** A version asked for while there are unsaved changes (undefined: none). */
   const [pendingVersion, setPendingVersion] = useState<string | null | undefined>(undefined);
   const [history, setHistory] = useState<NoteEvent[][]>([]);
+  const [future, setFuture] = useState<NoteEvent[][]>([]);
   const [selected, setSelected] = useState<NoteLocation | null>(null);
   /** An edited note to select again once the tab is rearranged (an index into the sounding notes). */
   const [follow, setFollow] = useState<number | null>(null);
@@ -137,10 +188,14 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   // An instrument of another part, waiting for the user to have it transcribed.
   const [otherPart, setOtherPart] = useState<InstrumentId | null>(null);
   const [media, setMedia] = useState<HTMLMediaElement | null>(null);
+  const [mediaError, setMediaError] = useState(false);
+  const scoreRef = useRef<ScoreViewHandle>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const saveTimer = useRef<number>();
   const notesTimer = useRef<number>();
+  const pendingSettingsRef = useRef<ProjectSettings | null>(null);
+  const pendingNotesRef = useRef<NoteEvent[] | null>(null);
 
   // Detection runs on the notes as opened, so hand edits do not shift the tempo or bar lines.
   const detectionNotes = useRef(project.notes).current;
@@ -150,10 +205,14 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     () => (clicks ? { bpm: clicks.bpm, offset: clicks.beats[0] } : estimateTempo(detectionNotes)),
     [clicks, detectionNotes],
   );
-  const steadyMeter = useMemo(() => detectMeter(detectionNotes, detectedTempo), [detectionNotes, detectedTempo]);
-  const key = useMemo(() => detectKey(detectionNotes), [detectionNotes]);
   const instrument = INSTRUMENTS[settings.instrument];
   const bpm = settings.tempo ?? detectedTempo.bpm;
+  // Re-align offset/bar phase against the active BPM when the user overrides tempo (e.g. ½× / 2×).
+  const activeTempoEstimate = useMemo(
+    () => (settings.tempo === null ? detectedTempo : { bpm, offset: detectedTempo.offset }),
+    [settings.tempo, detectedTempo, bpm],
+  );
+  const steadyMeter = useMemo(() => detectMeter(detectionNotes, activeTempoEstimate), [detectionNotes, activeTempoEstimate]);
   // The metronome's beats, unless a tempo was chosen by hand.
   const metronomeBeats = clicks && settings.tempo === null ? clicks : null;
   // Tempo changes are tracked around the chosen tempo, so ½× and 2× still apply.
@@ -163,14 +222,18 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   );
   const beats = metronomeBeats ? metronomeBeats.beats : tempoChanges?.variable ? tempoChanges.beats : undefined;
   const detectedMeter = useMemo(() => {
-    const heard = beats ? detectMeter(detectionNotes, detectedTempo, beats) : steadyMeter;
+    const heard = beats ? detectMeter(detectionNotes, activeTempoEstimate, beats) : steadyMeter;
     // The metronome's accents tell the bars: how many beats, and where they start.
-    const phase = metronomeBeats && detectionNotes.length > 0 ? clickBarPhase(metronomeBeats, Math.min(...detectionNotes.map((n) => n.start))) : null;
-    if (phase === null || !metronomeBeats || (metronomeBeats.beatsPerBar !== 3 && metronomeBeats.beatsPerBar !== 4)) return heard;
-    const triplets = heard.meter.endsWith('-triplets');
+    let earliest = Infinity;
+    for (const n of detectionNotes) if (n.start < earliest) earliest = n.start;
+    const phase = metronomeBeats && detectionNotes.length > 0 ? clickBarPhase(metronomeBeats, earliest) : null;
+    if (phase === null || !metronomeBeats) return heard;
+    const triplets = heard.meter.endsWith('-triplets') || heard.meter === '6/8';
+    if (metronomeBeats.beatsPerBar === 2 && triplets) return { ...heard, meter: '6/8' as MeterId, barPhase: phase };
+    if (metronomeBeats.beatsPerBar !== 3 && metronomeBeats.beatsPerBar !== 4) return heard;
     const meter: MeterId = metronomeBeats.beatsPerBar === 3 ? (triplets ? '3/4-triplets' : '3/4') : triplets ? '4/4-triplets' : '4/4';
     return { ...heard, meter, barPhase: phase };
-  }, [beats, metronomeBeats, detectionNotes, detectedTempo, steadyMeter]);
+  }, [beats, metronomeBeats, detectionNotes, activeTempoEstimate, steadyMeter]);
   const meterId: MeterId = settings.meter ?? detectedMeter.meter;
   const meter = METERS[meterId];
   const timing = useMemo(() => {
@@ -186,6 +249,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     [detectionNotes, instrument, timing],
   );
   const tuning = settings.tuningId === null ? detectedTuning : getTuning(settings.instrument, settings.tuningId);
+  const key = useMemo(() => detectKey(detectionNotes, isReentrantTuning(tuning.strings)), [detectionNotes, tuning.strings]);
   // Transposed, the part is written and played higher or lower than the recording.
   const transpose = settings.transpose;
   const shift = (list: NoteEvent[], semitones: number) => (semitones ? list.map((n) => ({ ...n, pitch: n.pitch + semitones })) : list);
@@ -207,7 +271,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     updateSettings({ ...settings, transpose: transpose + step, capo: sameShapes ? capo + step : settings.capo });
 
   // The fretting hand seen in the video (watched once, in the background) guides where notes go.
-  const hand = useHandVision(project);
+  const hand = useHandVision(project, tuning.strings.length, instrument.frets);
   const handWindows = settings.videoHand && hand.state === 'done' && hand.vision.windows.length > 0 ? hand.vision.windows : undefined;
   const arrangement = useMemo(
     () => arrange(part.notes, { tuning: tuning.strings, frets: instrument.frets, ...timing, capo, techniques: settings.techniques, handWindows }),
@@ -219,16 +283,39 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     [hand, arrangement, part, capo],
   );
   const tex = useMemo(
-    () => toAlphaTex(arrangement, { title: project.title, bpm, key: shownKey, instrument, tuning: tuning.strings, capo, chords: settings.chords }),
-    [arrangement, project.title, bpm, shownKey, instrument, tuning, capo, settings.chords],
+    () => toAlphaTex(arrangement, { title, bpm, key: shownKey, instrument, tuning: tuning.strings, capo, chords: settings.chords, staffMode }),
+    [arrangement, title, bpm, shownKey, instrument, tuning, capo, settings.chords, staffMode],
   );
 
-  // Settings apply instantly; saving to disk is debounced.
+  // Settings apply instantly; saving to disk is debounced and flushed on unmount / window close.
+  const flushPendingSaves = () => {
+    window.clearTimeout(saveTimer.current);
+    window.clearTimeout(notesTimer.current);
+    if (pendingSettingsRef.current) {
+      const payload = pendingSettingsRef.current;
+      pendingSettingsRef.current = null;
+      void requireApi().updateProjectSettings(project.id, payload).then((r) => {
+        if (r.ok) void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      });
+    }
+    if (pendingNotesRef.current) {
+      const payload = pendingNotesRef.current;
+      pendingNotesRef.current = null;
+      void requireApi().updateProjectNotes(project.id, payload).then((r) => {
+        if (r.ok) void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      });
+    }
+  };
+  const flushRef = useRef(flushPendingSaves);
+  flushRef.current = flushPendingSaves;
+
   const updateSettings = (next: ProjectSettings) => {
     setSettings(next);
     setSelected(null);
+    pendingSettingsRef.current = next;
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(async () => {
+      pendingSettingsRef.current = null;
       const result = await requireApi().updateProjectSettings(project.id, next);
       if (result.ok) void queryClient.invalidateQueries({ queryKey: ['projects'] });
       else toast({ title: 'Could not save settings', description: result.error.message, variant: 'destructive' });
@@ -237,24 +324,34 @@ const ProjectEditor = ({ project }: { project: Project }) => {
 
   const saveNotes = (next: NoteEvent[]) => {
     setNotes(next);
+    pendingNotesRef.current = next;
     window.clearTimeout(notesTimer.current);
     notesTimer.current = window.setTimeout(async () => {
+      pendingNotesRef.current = null;
       const result = await requireApi().updateProjectNotes(project.id, next);
       if (result.ok) void queryClient.invalidateQueries({ queryKey: ['projects'] });
       else toast({ title: 'Could not save your edits', description: result.error.message, variant: 'destructive' });
     }, 600);
   };
-  useEffect(
-    () => () => {
-      window.clearTimeout(saveTimer.current);
-      window.clearTimeout(notesTimer.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    const onUnload = () => flushRef.current();
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      flushRef.current();
+    };
+  }, []);
 
   // The neck under the player: as many frets as the part reaches (12 at least).
   const neck = useMemo(() => {
-    const highest = Math.max(0, ...[...arrangement.bars, ...(arrangement.bass ?? [])].flat().flatMap((b) => b.notes.map((n) => n.fret)));
+    let highest = 0;
+    for (const bars of arrangement.bass ? [arrangement.bars, arrangement.bass] : [arrangement.bars]) {
+      for (const beatsInBar of bars) {
+        for (const b of beatsInBar) {
+          for (const n of b.notes) if (n.fret > highest) highest = n.fret;
+        }
+      }
+    }
     return {
       // The strings as tuned (the capo is drawn on the neck).
       strings: tuning.strings.map((open) => pitchName(open).replace(/\d+$/, '')),
@@ -307,12 +404,72 @@ const ProjectEditor = ({ project }: { project: Project }) => {
       return;
     }
     setHistory((h) => [...h.slice(-99), notes]);
+    setFuture([]);
     setEditCount((n) => n + 1);
     // Select the note again where the new arrangement puts it, and play it.
     setSelected(null);
     setFollow(change.type === 'delete' ? null : placed.sources[0]);
     // Edits are made in the written key and stored in the recording's.
     saveNotes(shift(result.notes, -transpose));
+  };
+
+  /** Adds a new note (after the selected note, or at bar 1 if none selected) so missed notes can be filled in. */
+  const addNote = () => {
+    const beatDuration = 60 / bpm;
+    let start = arrangement.startTime;
+    let string = Math.max(0, tuning.strings.length - 1);
+    let fret = 0;
+    if (selected && selectedNote && span) {
+      // Place one half-beat after the selected note (or on the next open string at the same beat if crowded).
+      start = tickTime(arrangement, span.bar, span.tick + Math.max(slotTicks, Math.min(span.length, meterTicks(meter).beat / 2)));
+      string = selected.string;
+      fret = selectedNote.fret;
+    }
+    const inserted = insertNote(sounding, { start, duration: beatDuration / 2, string, fret }, editContext);
+    if (!inserted) {
+      toast({ title: 'Could not insert note', description: 'Position is outside the instrument range.' });
+      return;
+    }
+    setHistory((h) => [...h.slice(-99), notes]);
+    setFuture([]);
+    setEditCount((n) => n + 1);
+    setSelected(null);
+    setFollow(inserted.index);
+    saveNotes(shift(inserted.notes, -transpose));
+  };
+
+  /** Moves note selection backward (-1) or forward (+1) in reading order. */
+  const stepSelection = (delta: -1 | 1) => {
+    const list = allNoteLocations(arrangement);
+    if (list.length === 0) return;
+    if (!selected) {
+      selectNote(delta > 0 ? list[0] : list[list.length - 1]);
+      return;
+    }
+    const idx = list.findIndex(
+      (n) => n.bar === selected.bar && n.beat === selected.beat && n.string === selected.string && (n.voice ?? 0) === (selected.voice ?? 0),
+    );
+    const nextIdx = idx < 0 ? 0 : (idx + delta + list.length) % list.length;
+    selectNote(list[nextIdx]);
+  };
+
+  const commitTitle = async () => {
+    setEditingTitle(false);
+    const clean = titleDraft.trim();
+    if (!clean || clean === title) {
+      setTitleDraft(title);
+      return;
+    }
+    const result = await requireApi().renameProject(project.id, clean);
+    if (result.ok) {
+      setTitle(result.value.title);
+      setTitleDraft(result.value.title);
+      void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      toast({ title: 'Renamed project', description: result.value.title });
+    } else {
+      setTitleDraft(title);
+      toast({ title: 'Could not rename', description: result.error.message, variant: 'destructive' });
+    }
   };
 
   useEffect(() => {
@@ -369,13 +526,24 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     const previous = history.at(-1);
     if (!previous) return;
     setHistory((h) => h.slice(0, -1));
+    setFuture((f) => [...f.slice(-99), notes]);
     setSelected(null);
     saveNotes(previous);
+  };
+
+  const redo = () => {
+    const next = future.at(-1);
+    if (!next) return;
+    setFuture((f) => f.slice(0, -1));
+    setHistory((h) => [...h.slice(-99), notes]);
+    setSelected(null);
+    saveNotes(next);
   };
 
   /** Saves the notes on screen as a new version: the OK that confirms the edits. */
   const saveVersion = async () => {
     window.clearTimeout(notesTimer.current);
+    pendingNotesRef.current = null;
     const result = await requireApi().saveNoteVersion(project.id, notes);
     if (!result.ok) {
       toast({ title: 'Could not save the version', description: result.error.message, variant: 'destructive' });
@@ -393,12 +561,14 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   /** Back to the current version's notes (undoable). */
   const discardChanges = () => {
     setHistory((h) => [...h.slice(-99), notes]);
+    setFuture([]);
     setSelected(null);
     saveNotes(baseNotes);
   };
 
   const openVersion = async (id: string | null) => {
     window.clearTimeout(notesTimer.current);
+    pendingNotesRef.current = null;
     const result = await requireApi().loadNoteVersion(project.id, id);
     if (!result.ok) {
       toast({ title: 'Could not open the version', description: result.error.message, variant: 'destructive' });
@@ -408,6 +578,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     setBaseNotes(result.value);
     setCurrentVersion(id);
     setHistory([]);
+    setFuture([]);
     setSelected(null);
     void queryClient.invalidateQueries({ queryKey: ['projects'] });
   };
@@ -419,42 +590,82 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     else void openVersion(id);
   };
 
-  // Keyboard editing: arrows move by a semitone (or between strings with Alt), digits type a fret.
+  // Keyboard editing: single stable listener via ref; ignores open menus/dialogs and text fields.
   const fretTyping = useRef<{ text: string; at: number }>({ text: '', at: 0 });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+  const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  keyHandlerRef.current = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+        target.isContentEditable ||
+        target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'))
+    ) {
+      return;
+    }
+    if (document.querySelector('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]')) return;
+    const lower = e.key.toLowerCase();
+    if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      setShortcutsOpen((open) => !open);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && lower === 's') {
+      e.preventDefault();
+      if (unsaved) void saveVersion();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && ((lower === 'z' && e.shiftKey) || lower === 'y')) {
+      if (future.length > 0) {
         e.preventDefault();
-        if (unsaved) void saveVersion();
-        return;
+        redo();
       }
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z' && history.length > 0) {
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && lower === 'z') {
+      if (history.length > 0) {
         e.preventDefault();
         undo();
-        return;
       }
-      if (!selected || !selectedNote) return;
-      if (e.key === 'Delete' || e.key === 'Backspace') edit({ type: 'delete' });
-      else if (e.key === 'ArrowUp' && e.altKey) edit({ type: 'string', string: selected.string + 1, keep: 'pitch' });
-      else if (e.key === 'ArrowDown' && e.altKey) edit({ type: 'string', string: selected.string - 1, keep: 'pitch' });
-      else if (e.key === 'ArrowUp') edit({ type: 'pitch', delta: 1 });
-      else if (e.key === 'ArrowDown') edit({ type: 'pitch', delta: -1 });
-      else if (e.key === 'Escape') setSelected(null);
-      else if (/^[0-9]$/.test(e.key)) {
-        // Two digits typed quickly make a two-digit fret.
-        const now = Date.now();
-        const typing = fretTyping.current;
-        const text = now - typing.at < 800 && typing.text.length === 1 ? typing.text + e.key : e.key;
-        fretTyping.current = { text, at: now };
-        edit({ type: 'fret', fret: Number(text) });
-      } else return;
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && lower === 'a') {
       e.preventDefault();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
+      addNote();
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'ArrowLeft') {
+      e.preventDefault();
+      stepSelection(-1);
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'ArrowRight') {
+      e.preventDefault();
+      stepSelection(1);
+      return;
+    }
+    if (!selected || !selectedNote) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') edit({ type: 'delete' });
+    else if (e.key === 'ArrowUp' && e.altKey) edit({ type: 'string', string: selected.string + 1, keep: 'pitch' });
+    else if (e.key === 'ArrowDown' && e.altKey) edit({ type: 'string', string: selected.string - 1, keep: 'pitch' });
+    else if (e.key === 'ArrowUp') edit({ type: 'pitch', delta: 1 });
+    else if (e.key === 'ArrowDown') edit({ type: 'pitch', delta: -1 });
+    else if (e.key === 'Escape') setSelected(null);
+    else if (/^[0-9]$/.test(e.key)) {
+      // Two digits typed quickly make a two-digit fret.
+      const now = Date.now();
+      const typing = fretTyping.current;
+      const text = now - typing.at < 800 && typing.text.length === 1 ? typing.text + e.key : e.key;
+      fretTyping.current = { text, at: now };
+      edit({ type: 'fret', fret: Number(text) });
+    } else return;
+    e.preventDefault();
+  };
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => keyHandlerRef.current(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
 
   const commitTempo = () => {
     const value = Number(tempoText);
@@ -465,11 +676,11 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   const exportAs = async (format: ExportFormat) => {
     try {
       const data =
-        format === 'midi' ? toMidi(part.notes, { title: project.title, bpm: bpm * meter.quartersPerBeat, instrument }, arrangement)
+        format === 'midi' ? toMidi(part.notes, { title, bpm: bpm * meter.quartersPerBeat, instrument }, arrangement)
         : format === 'gp' ? toGuitarPro(tex)
         : new TextEncoder().encode(tex);
       // The file is named after the version exported (what is on screen).
-      const suggestedName = `${project.title}${currentVersion === null ? '' : ` (${versionName})`}${unsaved ? ' (edited)' : ''}`;
+      const suggestedName = `${title}${currentVersion === null ? '' : ` (${versionName})`}${unsaved ? ' (edited)' : ''}`;
       const result = await requireApi().exportFile({ format, suggestedName, data });
       if (!result.ok) throw new Error(result.error.message);
       if (result.value) toast({ title: 'Exported', description: result.value });
@@ -490,7 +701,46 @@ const ProjectEditor = ({ project }: { project: Project }) => {
           <Link to="/library" className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground mb-1">
             <ArrowLeft className="h-4 w-4 mr-1" /> Library
           </Link>
-          <h1 className="text-3xl truncate">{project.title}</h1>
+          {editingTitle ? (
+            <div className="flex items-center gap-2 max-w-lg">
+              <Input
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onBlur={() => void commitTitle()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void commitTitle();
+                  if (e.key === 'Escape') {
+                    setTitleDraft(title);
+                    setEditingTitle(false);
+                  }
+                }}
+                aria-label="Project title"
+                autoFocus
+                className="h-10 font-display text-2xl"
+              />
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 group">
+              <h1 className="text-3xl truncate">{title}</h1>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 rounded-full opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
+                    onClick={() => {
+                      setTitleDraft(title);
+                      setEditingTitle(true);
+                    }}
+                    aria-label="Rename project"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Rename project</TooltipContent>
+              </Tooltip>
+            </div>
+          )}
           <p className="text-sm text-muted-foreground">
             {project.sourceName} · {formatDuration(project.durationSeconds)} · {notes.length} notes · {formatDate(project.createdAt)}
             {project.isolated && ` · ${instrument.name.toLowerCase()} isolated from the mix`}
@@ -555,10 +805,13 @@ const ProjectEditor = ({ project }: { project: Project }) => {
                 Discard them
               </Button>
               <AlertDialogAction
-                onClick={async () => {
+                onClick={async (e) => {
+                  e.preventDefault();
                   const target = pendingVersion;
-                  setPendingVersion(undefined);
-                  if (target !== undefined && (await saveVersion())) void openVersion(target);
+                  if (target !== undefined && (await saveVersion())) {
+                    setPendingVersion(undefined);
+                    void openVersion(target);
+                  }
                 }}
               >
                 Save, then open
@@ -583,6 +836,13 @@ const ProjectEditor = ({ project }: { project: Project }) => {
                 <span className="text-xs text-muted-foreground">{use}</span>
               </DropdownMenuItem>
             ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => scoreRef.current?.print()} className="flex-col items-start gap-0.5 py-2">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Printer className="h-3.5 w-3.5" aria-hidden /> Print / Save as PDF…
+              </span>
+              <span className="text-xs text-muted-foreground">Print sheet music &amp; tab or save a PDF for tablets</span>
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -722,10 +982,12 @@ const ProjectEditor = ({ project }: { project: Project }) => {
           <DropdownMenuTrigger asChild>
             <button type="button" id="key-menu" className={CHIP} aria-label="Key and transpose" title="The key, detected; transpose from here">
               <span data-testid="key">{shownKey.name}</span>
-              {transpose !== 0 && (
+              {transpose !== 0 ? (
                 <span className="text-gh-yellow" data-testid="transpose">
                   {transpose > 0 ? `+${transpose}` : transpose}
                 </span>
+              ) : (
+                <span className="text-xs text-muted-foreground">±</span>
               )}
               <ChevronDown className="h-4 w-4 opacity-50" aria-hidden />
             </button>
@@ -765,6 +1027,18 @@ const ProjectEditor = ({ project }: { project: Project }) => {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
+            <DropdownMenuLabel className="font-normal text-muted-foreground">Layout</DropdownMenuLabel>
+            {([
+              ['both', 'Notation + Tablature'],
+              ['tabs', 'Tablature only'],
+              ['score', 'Notation only'],
+            ] as const).map(([mode, label]) => (
+              <DropdownMenuCheckboxItem key={mode} checked={staffMode === mode} onCheckedChange={() => setStaffMode(mode)} onSelect={(e) => e.preventDefault()}>
+                {label}
+              </DropdownMenuCheckboxItem>
+            ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="font-normal text-muted-foreground">Markings</DropdownMenuLabel>
             <DropdownMenuCheckboxItem checked={settings.chords} onCheckedChange={(chords) => updateSettings({ ...settings, chords })} onSelect={(e) => e.preventDefault()}>
               Chord names and diagrams
             </DropdownMenuCheckboxItem>
@@ -781,18 +1055,18 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {metronomeBeats && (
             <span
-              className="flex items-center gap-1.5 rounded-full border border-gh-blue/60 bg-gh-blue/10 px-3 py-1.5 text-sm text-gh-blue"
+              className="inline-flex items-center gap-1.5 rounded-md bg-gh-blue/10 px-2.5 py-1 text-xs font-medium text-gh-blue"
               title="A metronome was heard in the recording: its clicks give the beats and its accents the bars (it is left out of the transcription)"
               data-testid="metronome"
             >
-              <Timer className="h-4 w-4" aria-hidden />
+              <Timer className="h-3.5 w-3.5" aria-hidden />
               Metronome · {metronomeBeats.bpm} BPM
             </span>
           )}
           {hand.state === 'watching' && (
-            <span className="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm text-muted-foreground" role="status" data-testid="hand-vision">
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-              Watching the hand · {Math.round(hand.progress * 100)}%
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-secondary/70 px-2.5 py-1 text-xs text-muted-foreground" role="status" data-testid="hand-vision">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              Watching hand · {Math.round(hand.progress * 100)}%
             </span>
           )}
           {hand.state === 'done' && hand.vision.windows.length > 0 && (
@@ -807,8 +1081,8 @@ const ProjectEditor = ({ project }: { project: Project }) => {
           )}
           {agreement && agreement.checked > 0 && (
             <span
-              className={`rounded-full border px-3 py-1.5 text-sm ${
-                agreement.agree === agreement.checked ? 'border-gh-green/60 bg-gh-green/10 text-gh-green' : 'border-gh-yellow/60 bg-gh-yellow/10 text-gh-yellow'
+              className={`inline-flex items-center rounded-md px-2.5 py-1 text-xs font-medium ${
+                agreement.agree === agreement.checked ? 'bg-gh-green/10 text-gh-green' : 'bg-gh-yellow/10 text-gh-yellow'
               }`}
               title={
                 agreement.agree === agreement.checked
@@ -817,15 +1091,26 @@ const ProjectEditor = ({ project }: { project: Project }) => {
               }
               data-testid="hand-agreement"
             >
-              {agreement.agree === agreement.checked ? 'Video agrees' : 'Video differs'} · {agreement.agree}/{agreement.checked} notes
+              {agreement.agree === agreement.checked ? 'Video agrees' : 'Video differs'} · {agreement.agree}/{agreement.checked}
             </span>
           )}
         </div>
       </div>
 
       {project.sourceAvailable ? (
-        isVideoFile(project.sourceName) ? (
-          <video ref={setMedia} controls src={mediaUrl} className="w-full max-h-72 rounded-2xl bg-black border" aria-label="Original recording" />
+        mediaError ? (
+          <p role="status" className="rounded-xl border bg-card/60 px-4 py-2.5 text-xs text-muted-foreground">
+            Your recording (<code>{project.sourceName}</code>) uses a codec the built-in player cannot play directly, so play-along uses the transcription synth.
+          </p>
+        ) : isVideoFile(project.sourceName) ? (
+          <video
+            ref={setMedia}
+            controls
+            src={mediaUrl}
+            onError={() => setMediaError(true)}
+            className="w-full max-h-72 rounded-2xl bg-black border"
+            aria-label="Original recording"
+          />
         ) : (
           // No controls of its own: the player's Original button plays it, with the score following.
           <audio ref={setMedia} src={mediaUrl} preload="auto" className="hidden" aria-label="Original recording" />
@@ -837,9 +1122,10 @@ const ProjectEditor = ({ project }: { project: Project }) => {
       )}
 
       <ScoreView
+        ref={scoreRef}
         tex={tex}
-        // The recording cannot follow a transposed part.
-        media={transpose ? null : media}
+        // The recording cannot follow a transposed part (or an unplayable codec).
+        media={transpose || mediaError ? null : media}
         mediaOffset={arrangement.startTime}
         onNoteClick={selectNote}
         selected={selected}
@@ -856,18 +1142,18 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         toolbar={
           <>
             {selected && selectedNote ? (
-              <div className="flex flex-wrap items-center gap-2 text-sm" aria-label="Selected note">
-                <span className="rounded-full bg-gh-yellow/15 px-3 py-1 font-display text-base text-gh-yellow" data-testid="selected-note-info">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs" aria-label="Selected note">
+                <span className="rounded-full bg-gh-yellow/15 px-2.5 py-0.5 font-display text-sm text-gh-yellow" data-testid="selected-note-info">
                   {pitchName(selectedNote.pitch)}
                 </span>
                 <span className="text-muted-foreground">
                   {stringLabel(selected.string)} string, fret <span data-testid="note-fret">{selectedNote.fret}</span> · bar {selected.bar + 1}
                 </span>
-                <Button variant="outline" size="icon" className="h-8 w-8 rounded-full" onClick={() => edit({ type: 'pitch', delta: -1 })} aria-label="Down a semitone" title="Down a semitone (↓)">
-                  <Minus className="h-4 w-4" />
+                <Button variant="outline" size="icon" className="h-7 w-7 rounded-full" onClick={() => edit({ type: 'pitch', delta: -1 })} aria-label="Down a semitone" title="Down a semitone (↓)">
+                  <Minus className="h-3.5 w-3.5" />
                 </Button>
-                <Button variant="outline" size="icon" className="h-8 w-8 rounded-full" onClick={() => edit({ type: 'pitch', delta: 1 })} aria-label="Up a semitone" title="Up a semitone (↑)">
-                  <Plus className="h-4 w-4" />
+                <Button variant="outline" size="icon" className="h-7 w-7 rounded-full" onClick={() => edit({ type: 'pitch', delta: 1 })} aria-label="Up a semitone" title="Up a semitone (↑)">
+                  <Plus className="h-3.5 w-3.5" />
                 </Button>
                 {span && (
                   <div className="flex items-center rounded-full border p-0.5" role="group" aria-label="Note value">
@@ -883,9 +1169,9 @@ const ProjectEditor = ({ project }: { project: Project }) => {
                           aria-label={choice.name}
                           title={fits ? `${choice.name} (${choice.british})` : `${choice.name}: longer than the time before the next note`}
                           onClick={() => !current && setValue(choice.ticks)}
-                          className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent aria-pressed:bg-gh-yellow/20 aria-pressed:text-gh-yellow"
+                          className="flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent aria-pressed:bg-gh-yellow/20 aria-pressed:text-gh-yellow"
                         >
-                          <NoteValueIcon value={choice.value} dotted={choice.dotted} className="h-5 w-4" />
+                          <NoteValueIcon value={choice.value} dotted={choice.dotted} className="h-4 w-3.5" />
                         </button>
                       );
                     })}
@@ -900,59 +1186,80 @@ const ProjectEditor = ({ project }: { project: Project }) => {
                         setDotted(!dotted);
                         if (next && next.ticks <= span.room + 1e-6 && Number.isInteger(next.ticks / slotTicks)) setValue(next.ticks);
                       }}
-                      className="flex h-7 w-7 items-center justify-center rounded-full text-lg font-bold leading-none text-muted-foreground hover:bg-secondary hover:text-foreground aria-pressed:bg-gh-yellow/20 aria-pressed:text-gh-yellow"
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-base font-bold leading-none text-muted-foreground hover:bg-secondary hover:text-foreground aria-pressed:bg-gh-yellow/20 aria-pressed:text-gh-yellow"
                     >
                       ·
                     </button>
                   </div>
                 )}
                 {otherPositions(selectedNote.pitch, selected.string, editContext).length > 0 && (
-                  <span className="ml-1 text-muted-foreground">Also at</span>
+                  <span className="ml-0.5 text-muted-foreground">Also at</span>
                 )}
                 {otherPositions(selectedNote.pitch, selected.string, editContext).map((other) => (
                   <Button
                     key={other.string}
                     variant="outline"
                     size="sm"
-                    className="h-8 rounded-full px-3"
+                    className="h-7 rounded-full px-2.5 text-xs"
                     onClick={() => edit({ type: 'string', string: other.string, keep: 'pitch' })}
                     title={`The same note on the ${stringLabel(other.string)} string, fret ${other.fret}`}
                   >
                     {stringLabel(other.string)} · {other.fret}
                   </Button>
                 ))}
-                <Button variant="outline" size="icon" className="h-8 w-8 rounded-full" onClick={() => edit({ type: 'delete' })} title="Delete (Del)" aria-label="Delete note">
-                  <Trash2 className="h-4 w-4" />
+                <Button variant="outline" size="icon" className="h-7 w-7 rounded-full" onClick={() => edit({ type: 'delete' })} title="Delete (Del)" aria-label="Delete note">
+                  <Trash2 className="h-3.5 w-3.5" />
                 </Button>
-                <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full" onClick={() => setSelected(null)} title="Done (Esc)" aria-label="Done">
-                  <X className="h-4 w-4" />
+                <Button variant="ghost" size="icon" className="h-7 w-7 rounded-full" onClick={() => setSelected(null)} title="Done (Esc)" aria-label="Done">
+                  <X className="h-3.5 w-3.5" />
                 </Button>
               </div>
             ) : (
-              <span className="text-sm text-muted-foreground" data-testid="edit-hint">
-                Click a note to hear it and change it. Drag it on the staff to change the note, on the tab to play it on another string,
-                sideways to move it in time.
+              <span className="text-xs text-muted-foreground" data-testid="edit-hint">
+                Click a note to edit · type <kbd className="rounded border px-1 py-0.5 text-[10px]">0–9</kbd> for fret ·{' '}
+                <kbd className="rounded border px-1 py-0.5 text-[10px]">←/→</kbd> step notes · drag on staff/tab to move.
               </span>
             )}
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex items-center gap-1">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant="outline" size="sm" className="h-7 rounded-full px-2.5 text-xs" onClick={addNote} aria-label="Add note">
+                    <PlusCircle className="h-3.5 w-3.5 mr-1" /> Add
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Insert a missing note (shortcut: A)</TooltipContent>
+              </Tooltip>
               {history.length > 0 && (
-                <Button variant="ghost" size="sm" onClick={undo} title="Undo (Ctrl+Z)">
-                  <Undo2 className="h-4 w-4 mr-1" /> Undo
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={undo} title="Undo (Ctrl+Z)">
+                  <Undo2 className="h-3.5 w-3.5 mr-1" /> Undo
+                </Button>
+              )}
+              {future.length > 0 && (
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={redo} title="Redo (Ctrl+Shift+Z)">
+                  <Redo2 className="h-3.5 w-3.5 mr-1" /> Redo
                 </Button>
               )}
               {unsaved && (
                 <>
-                  <span className="flex items-center gap-1.5 text-sm text-gh-yellow" data-testid="unsaved">
-                    <span className="h-2 w-2 rounded-full bg-gh-yellow" aria-hidden /> Unsaved changes
+                  <span className="flex items-center gap-1 text-xs text-gh-yellow px-1" data-testid="unsaved">
+                    <span className="h-2 w-2 rounded-full bg-gh-yellow" aria-hidden /> Unsaved
                   </span>
-                  <Button variant="ghost" size="sm" onClick={discardChanges} title={`Back to ${versionName === 'Detected' ? 'the detected notes' : versionName}`}>
+                  <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={discardChanges} title={`Back to ${versionName === 'Detected' ? 'the detected notes' : versionName}`}>
                     Discard
                   </Button>
-                  <Button size="sm" className="btn-fire h-8 rounded-full px-4" onClick={() => void saveVersion()} title="Keep these notes as a new version (Ctrl+S)">
-                    <Check className="h-4 w-4 mr-1" /> Save version
+                  <Button size="sm" className="btn-fire h-7 rounded-full px-3 text-xs" onClick={() => void saveVersion()} title="Keep these notes as a new version (Ctrl+S)">
+                    <Check className="h-3.5 w-3.5 mr-1" /> Save version
                   </Button>
                 </>
               )}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" className="h-7 w-7 rounded-full text-muted-foreground" onClick={() => setShortcutsOpen(true)} aria-label="Keyboard shortcuts">
+                    <Keyboard className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Keyboard shortcuts (?)</TooltipContent>
+              </Tooltip>
             </div>
           </>
         }

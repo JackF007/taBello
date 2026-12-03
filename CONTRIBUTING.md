@@ -65,10 +65,11 @@ npm run test:e2e   # on Linux without a display: xvfb-run -a npm run test:e2e
 ## Measuring accuracy
 
 [GuitarSet](https://guitarset.weebly.com/) (360 annotated guitar recordings, CC BY 4.0) measures
-TaBello's accuracy: download and unzip `annotation` and `audio_mono-mic` into one folder, then run
-`GUITARSET_DIR=/path/to/GuitarSet npm run benchmark` (optional: `GUITARSET_LIMIT=20`,
-`GUITARSET_FILTER=solo`). It reports note precision, recall and F1, and how often notes land on the
-string the guitarist used; results go to `benchmark/results/`.
+TaBello's accuracy: download and unzip `annotation` and `audio_mono-mic` into one folder, then run:
+- macOS / Linux: `GUITARSET_DIR=/path/to/GuitarSet npm run benchmark`
+- Windows PowerShell: `$env:GUITARSET_DIR="C:\path\to\GuitarSet"; npm run benchmark`
+
+Optional env vars: `GUITARSET_LIMIT=20`, `GUITARSET_FILTER=solo`. It reports note precision, recall and F1, and how often notes land on the string the guitarist used; results go to `benchmark/results/`.
 
 ## Releases
 

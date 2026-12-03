@@ -73,15 +73,18 @@
   }
 
   h1,
-  h2,
   .font-display {
     font-family: 'Russo One', 'Inter Variable', sans-serif;
     letter-spacing: 0.01em;
   }
+
+  h2 {
+    font-weight: 600;
+  }
 }
 
 @layer components {
-  /* Slowly drifting stage lights behind everything. */
+  /* Subtle ambient stage lights behind everything (static radial gradients for zero idle GPU burn). */
   .stage-lights {
     position: fixed;
     inset: 0;
@@ -89,33 +92,10 @@
     overflow: hidden;
     pointer-events: none;
     background:
-      radial-gradient(ellipse 80% 50% at 50% -10%, rgb(255 138 31 / 0.14), transparent 70%),
+      radial-gradient(ellipse 75% 45% at 50% -10%, rgb(255 138 31 / 0.13), transparent 70%),
+      radial-gradient(circle 42vmax at 5% 10%, rgb(46 155 255 / 0.1), transparent 70%),
+      radial-gradient(circle 45vmax at 95% 95%, rgb(180 92 255 / 0.11), transparent 70%),
       hsl(var(--background));
-  }
-
-  .stage-lights::before,
-  .stage-lights::after {
-    content: '';
-    position: absolute;
-    width: 55vmax;
-    height: 55vmax;
-    border-radius: 9999px;
-    filter: blur(90px);
-    opacity: 0.18;
-    animation: stage-drift 22s ease-in-out infinite alternate;
-  }
-
-  .stage-lights::before {
-    background: var(--gh-blue);
-    top: -20vmax;
-    left: -15vmax;
-  }
-
-  .stage-lights::after {
-    background: var(--gh-purple);
-    bottom: -25vmax;
-    right: -15vmax;
-    animation-delay: -11s;
   }
 
   /* Primary call to action: a hot orange → red gradient that glows on hover. */
@@ -237,14 +217,13 @@
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
     mask-composite: exclude;
-    opacity: 0.35;
-    transition: opacity 0.3s ease;
-    animation: spin-angle 6s linear infinite;
+    opacity: 0.25;
+    transition: opacity 0.25s ease;
   }
 
   .neon-border[data-active='true']::before {
     opacity: 1;
-    animation-duration: 1.5s;
+    animation: spin-angle 1.8s linear infinite;
   }
 }
 

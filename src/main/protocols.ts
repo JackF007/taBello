@@ -58,19 +58,32 @@ function decodePath(pathname: string): string | null {
   }
 }
 
+function methodNotAllowed(): Response {
+  return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
+}
+
 function handleAppRequest(): void {
   protocol.handle(APP_SCHEME, async (request) => {
-    const { host, pathname } = new URL(request.url);
+    if (request.method !== 'GET' && request.method !== 'HEAD') return methodNotAllowed();
+    let parsed: URL;
+    try {
+      parsed = new URL(request.url);
+    } catch {
+      return notFound();
+    }
+    const { host, pathname } = parsed;
     const decoded = decodePath(pathname === '/' ? '/index.html' : pathname);
-    if (decoded === null) return notFound();
+    if (decoded === null || decoded.includes('\0')) return notFound();
     const filePath = path.join(RENDERER_DIR, decoded);
     const relative = path.relative(RENDERER_DIR, filePath);
     if (host !== APP_HOST || relative.startsWith('..') || path.isAbsolute(relative)) return notFound();
+    const isFile = await stat(filePath).then((s) => s.isFile(), () => false);
+    if (!isFile) return notFound();
 
     const response = await net.fetch(pathToFileURL(filePath).toString());
     const headers = new Headers(response.headers);
     headers.set('Content-Security-Policy', CONTENT_SECURITY_POLICY);
-    return new Response(response.body, { status: response.status, headers });
+    return new Response(request.method === 'HEAD' ? null : response.body, { status: response.status, headers });
   });
 }
 
@@ -81,27 +94,45 @@ function handleAppRequest(): void {
  */
 function handleMediaRequest(): void {
   protocol.handle(MEDIA_SCHEME, async (request) => {
-    const { host, pathname } = new URL(request.url);
+    if (request.method !== 'GET' && request.method !== 'HEAD') return methodNotAllowed();
+    let parsed: URL;
+    try {
+      parsed = new URL(request.url);
+    } catch {
+      return notFound();
+    }
+    const { host, pathname } = parsed;
     if (host !== 'project') return notFound();
     const id = decodePath(pathname.slice(1));
-    const sourcePath = id === null ? null : await getProjectSourcePath(id);
+    const sourcePath = id === null || id.includes('\0') ? null : await getProjectSourcePath(id);
     if (!sourcePath) return notFound();
 
     let size: number;
     try {
-      size = (await stat(sourcePath)).size;
+      const info = await stat(sourcePath);
+      if (!info.isFile()) return notFound();
+      size = info.size;
     } catch {
       return notFound();
     }
     const headers = new Headers({
       'Content-Type': MEDIA_TYPES[path.extname(sourcePath).toLowerCase()] ?? 'application/octet-stream',
       'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-store',
+      Vary: 'Origin',
     });
     // Only TaBello's own pages may read the frames (in development, the dev server's).
     const origin = request.headers.get('origin');
     if (origin && APP_ORIGINS.includes(origin)) headers.set('Access-Control-Allow-Origin', origin);
 
-    const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') ?? '');
+    const rangeHeader = request.headers.get('range');
+    if (size === 0) {
+      if (rangeHeader) return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */0' } });
+      headers.set('Content-Length', '0');
+      return new Response(null, { status: 200, headers });
+    }
+
+    const range = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader ?? '');
     let start = 0;
     let end = size - 1;
     let status = 200;
@@ -120,6 +151,7 @@ function handleMediaRequest(): void {
     }
     headers.set('Content-Length', String(end - start + 1));
 
+    if (request.method === 'HEAD') return new Response(null, { status, headers });
     const body = Readable.toWeb(createReadStream(sourcePath, { start, end })) as ReadableStream<Uint8Array>;
     return new Response(body, { status, headers });
   });

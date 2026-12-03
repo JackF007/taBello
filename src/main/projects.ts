@@ -2,7 +2,7 @@
 // holding a small meta.json (listed often) and a larger notes.json (loaded on open).
 import { app } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, constants, copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { MAX_NOTES, MAX_TRANSPOSE, MAX_VERSIONS, PART_IDS, type ClickTrack, type HandVision, type PartId, type NoteEvent, type NoteVersion, type Project, type ProjectSettings, type ProjectSummary } from '../shared/ipc';
 import { INSTRUMENTS, isInstrumentId, MAX_CAPO, type InstrumentId } from '../shared/instruments';
@@ -57,13 +57,31 @@ const summarize = ({ versions }: StoredVersions): NoteVersion[] => versions.map(
 /** The notes as transcribed: kept aside once notes.json was edited. */
 async function detectedNotes(dir: string): Promise<NoteEvent[]> {
   const original = await readFile(path.join(dir, ORIGINAL_NOTES), 'utf8').catch(() => readFile(path.join(dir, 'notes.json'), 'utf8'));
-  return JSON.parse(original) as NoteEvent[];
+  const parsed = JSON.parse(original) as unknown;
+  return isValidNotes(parsed) ? parsed : [];
 }
 
-/** Keeps the transcribed notes before notes.json is first overwritten. */
+/** Keeps the transcribed notes before notes.json is first overwritten (atomic, race-free). */
 async function keepDetected(dir: string): Promise<void> {
   const original = path.join(dir, ORIGINAL_NOTES);
-  if (!(await access(original).then(() => true, () => false))) await writeFile(original, await readFile(path.join(dir, 'notes.json')));
+  try {
+    await copyFile(path.join(dir, 'notes.json'), original, constants.COPYFILE_EXCL);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+}
+
+/** Per-project write queue so concurrent IPC saves never collide on disk. */
+const locks = new Map<string, Promise<unknown>>();
+async function withProjectLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const previous = locks.get(id) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(fn);
+  locks.set(id, next);
+  try {
+    return await next;
+  } finally {
+    if (locks.get(id) === next) locks.delete(id);
+  }
 }
 
 function projectsDir(): string {
@@ -75,10 +93,73 @@ function projectDir(id: string): string | null {
   return ID_PATTERN.test(id) ? path.join(projectsDir(), id) : null;
 }
 
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code === 'EPERM' || code === 'EBUSY') && attempt < 2) {
+        await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
 async function writeJsonAtomic(file: string, data: unknown): Promise<void> {
-  const temp = `${file}.${process.pid}.tmp`;
-  await writeFile(temp, JSON.stringify(data));
-  await rename(temp, file);
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temp, JSON.stringify(data));
+    await renameWithRetry(temp, file);
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
+function sanitizeSettings(s: ProjectSettings): ProjectSettings {
+  return {
+    instrument: s.instrument,
+    tuningId: s.tuningId,
+    tempo: s.tempo,
+    capo: s.capo,
+    meter: s.meter,
+    chords: s.chords,
+    techniques: s.techniques,
+    tempoChanges: s.tempoChanges,
+    transpose: s.transpose,
+    part: s.part,
+    videoHand: s.videoHand,
+  };
+}
+
+function sanitizeNotes(notes: NoteEvent[]): NoteEvent[] {
+  return notes.map((n) => ({
+    start: n.start,
+    duration: n.duration,
+    pitch: n.pitch,
+    velocity: n.velocity,
+    ...(n.string !== undefined ? { string: n.string } : {}),
+    ...(n.attack !== undefined ? { attack: n.attack } : {}),
+    ...(n.onset !== undefined ? { onset: n.onset } : {}),
+    ...(n.bend !== undefined ? { bend: n.bend } : {}),
+    ...(n.release !== undefined ? { release: n.release } : {}),
+    ...(n.slideIn !== undefined ? { slideIn: n.slideIn } : {}),
+    ...(n.slideOut !== undefined ? { slideOut: n.slideOut } : {}),
+    ...(n.vibrato !== undefined ? { vibrato: n.vibrato } : {}),
+    ...(n.exactLength !== undefined ? { exactLength: n.exactLength } : {}),
+  }));
+}
+
+function sanitizeVision(vision: HandVision): HandVision {
+  return {
+    version: 1,
+    frames: vision.frames,
+    closeUps: vision.closeUps,
+    windows: vision.windows.map(({ time, low, high }) => ({ time, low, high })),
+  };
 }
 
 async function readMeta(dir: string): Promise<StoredMeta | null> {
@@ -240,11 +321,18 @@ export async function getProject(id: string): Promise<Project | null> {
   const dir = projectDir(id);
   const meta = dir && (await readMeta(dir));
   if (!dir || !meta) return null;
-  const notes = JSON.parse(await readFile(path.join(dir, 'notes.json'), 'utf8')) as NoteEvent[];
+  let notes: NoteEvent[];
+  try {
+    const parsed = JSON.parse(await readFile(path.join(dir, 'notes.json'), 'utf8')) as unknown;
+    if (!isValidNotes(parsed)) return null;
+    notes = parsed;
+  } catch {
+    return null;
+  }
   const exists = (file: string) => access(file).then(() => true, () => false);
   const sourceAvailable = await exists(meta.sourcePath);
   const stored = await readVersions(dir);
-  const baseNotes = stored.current ? stored.versions.find((v) => v.id === stored.current)!.notes : await detectedNotes(dir);
+  const baseNotes = stored.current ? stored.versions.find((v) => v.id === stored.current)!.notes : await detectedNotes(dir).catch(() => notes);
   const metronome = await readFile(path.join(dir, METRONOME), 'utf8').then((text) => JSON.parse(text) as unknown, () => null);
   const vision = await readFile(path.join(dir, VISION), 'utf8').then((text) => JSON.parse(text) as unknown, () => null);
   return {
@@ -261,10 +349,12 @@ export async function getProject(id: string): Promise<Project | null> {
 }
 
 export async function saveProjectVision(id: string, vision: HandVision): Promise<boolean> {
-  const dir = projectDir(id);
-  if (!dir || !(await readMeta(dir))) return false;
-  await writeJsonAtomic(path.join(dir, VISION), vision);
-  return true;
+  return withProjectLock(id, async () => {
+    const dir = projectDir(id);
+    if (!dir || !(await readMeta(dir))) return false;
+    await writeJsonAtomic(path.join(dir, VISION), sanitizeVision(vision));
+    return true;
+  });
 }
 
 export async function getProjectSourcePath(id: string): Promise<string | null> {
@@ -273,57 +363,119 @@ export async function getProjectSourcePath(id: string): Promise<string | null> {
   return meta ? meta.sourcePath : null;
 }
 
+export async function renameProject(id: string, title: string): Promise<ProjectSummary | null> {
+  const clean = title.trim().slice(0, 120);
+  if (!clean) return null;
+  return withProjectLock(id, async () => {
+    const dir = projectDir(id);
+    const meta = dir && (await readMeta(dir));
+    if (!dir || !meta) return null;
+    const updated: StoredMeta = { ...meta, title: clean, updatedAt: new Date().toISOString() };
+    await writeJsonAtomic(path.join(dir, 'meta.json'), updated);
+    return toSummary(updated);
+  });
+}
+
 export async function updateProjectSettings(id: string, settings: ProjectSettings): Promise<ProjectSummary | null> {
-  const dir = projectDir(id);
-  const meta = dir && (await readMeta(dir));
-  if (!dir || !meta) return null;
-  const updated: StoredMeta = { ...meta, settings, updatedAt: new Date().toISOString() };
+  return withProjectLock(id, async () => {
+    const dir = projectDir(id);
+    const meta = dir && (await readMeta(dir));
+    if (!dir || !meta) return null;
+    const updated: StoredMeta = { ...meta, settings: sanitizeSettings(settings), updatedAt: new Date().toISOString() };
+    await writeJsonAtomic(path.join(dir, 'meta.json'), updated);
+    return toSummary(updated);
+  });
+}
+
+async function writeProjectNotesUnlocked(dir: string, meta: StoredMeta, notes: NoteEvent[]): Promise<ProjectSummary> {
+  const clean = sanitizeNotes(notes);
+  await keepDetected(dir);
+  await writeJsonAtomic(path.join(dir, 'notes.json'), clean);
+  const updated: StoredMeta = { ...meta, noteCount: clean.length, updatedAt: new Date().toISOString() };
   await writeJsonAtomic(path.join(dir, 'meta.json'), updated);
   return toSummary(updated);
 }
 
 /** Saves edited notes, keeping the transcribed ones the first time. */
 export async function updateProjectNotes(id: string, notes: NoteEvent[]): Promise<ProjectSummary | null> {
-  const dir = projectDir(id);
-  const meta = dir && (await readMeta(dir));
-  if (!dir || !meta) return null;
-  await keepDetected(dir);
-  await writeJsonAtomic(path.join(dir, 'notes.json'), notes);
-  const updated: StoredMeta = { ...meta, noteCount: notes.length, updatedAt: new Date().toISOString() };
-  await writeJsonAtomic(path.join(dir, 'meta.json'), updated);
-  return toSummary(updated);
+  return withProjectLock(id, async () => {
+    const dir = projectDir(id);
+    const meta = dir && (await readMeta(dir));
+    if (!dir || !meta) return null;
+    return writeProjectNotesUnlocked(dir, meta, notes);
+  });
 }
 
 /** Saves the notes as a new version ("Version 1", "Version 2"…), which becomes the current one. */
 export async function saveNoteVersion(id: string, notes: NoteEvent[]): Promise<{ versions: NoteVersion[]; currentVersion: string } | null> {
-  const dir = projectDir(id);
-  if (!dir || !(await readMeta(dir))) return null;
-  const stored = await readVersions(dir);
-  const number = stored.versions.reduce((n, v) => Math.max(n, Number(/^Version (\d+)$/.exec(v.name)?.[1] ?? 0)), 0) + 1;
-  const version = { id: randomUUID().replace(/-/g, '').slice(0, 12), name: `Version ${number}`, createdAt: new Date().toISOString(), noteCount: notes.length, notes };
-  // The oldest go first when there are too many.
-  const next: StoredVersions = { current: version.id, versions: [...stored.versions, version].slice(-MAX_VERSIONS) };
-  await updateProjectNotes(id, notes);
-  await writeJsonAtomic(path.join(dir, VERSIONS), next);
-  return { versions: summarize(next), currentVersion: version.id };
+  return withProjectLock(id, async () => {
+    const dir = projectDir(id);
+    const meta = dir && (await readMeta(dir));
+    if (!dir || !meta) return null;
+    const clean = sanitizeNotes(notes);
+    const stored = await readVersions(dir);
+    const number = stored.versions.reduce((n, v) => Math.max(n, Number(/^Version (\d+)$/.exec(v.name)?.[1] ?? 0)), 0) + 1;
+    const version = { id: randomUUID().replace(/-/g, '').slice(0, 12), name: `Version ${number}`, createdAt: new Date().toISOString(), noteCount: clean.length, notes: clean };
+    // The oldest go first when there are too many.
+    const next: StoredVersions = { current: version.id, versions: [...stored.versions, version].slice(-MAX_VERSIONS) };
+    await writeProjectNotesUnlocked(dir, meta, clean);
+    await writeJsonAtomic(path.join(dir, VERSIONS), next);
+    return { versions: summarize(next), currentVersion: version.id };
+  });
+}
+
+export async function renameNoteVersion(id: string, versionId: string, name: string): Promise<NoteVersion[] | null> {
+  const clean = name.trim().slice(0, 80);
+  if (!clean) return null;
+  return withProjectLock(id, async () => {
+    const dir = projectDir(id);
+    if (!dir || !(await readMeta(dir))) return null;
+    const stored = await readVersions(dir);
+    if (!stored.versions.some((v) => v.id === versionId)) return null;
+    const next: StoredVersions = {
+      ...stored,
+      versions: stored.versions.map((v) => (v.id === versionId ? { ...v, name: clean } : v)),
+    };
+    await writeJsonAtomic(path.join(dir, VERSIONS), next);
+    return summarize(next);
+  });
+}
+
+export async function deleteNoteVersion(id: string, versionId: string): Promise<{ versions: NoteVersion[]; currentVersion: string | null } | null> {
+  return withProjectLock(id, async () => {
+    const dir = projectDir(id);
+    if (!dir || !(await readMeta(dir))) return null;
+    const stored = await readVersions(dir);
+    if (!stored.versions.some((v) => v.id === versionId)) return null;
+    const remaining = stored.versions.filter((v) => v.id !== versionId);
+    const current = stored.current === versionId ? null : stored.current;
+    const next: StoredVersions = { current, versions: remaining };
+    await writeJsonAtomic(path.join(dir, VERSIONS), next);
+    return { versions: summarize(next), currentVersion: current };
+  });
 }
 
 /** Makes a version current (null: the notes as transcribed), and returns its notes. */
 export async function loadNoteVersion(id: string, versionId: string | null): Promise<NoteEvent[] | null> {
-  const dir = projectDir(id);
-  if (!dir || !(await readMeta(dir))) return null;
-  const stored = await readVersions(dir);
-  const version = versionId === null ? null : stored.versions.find((v) => v.id === versionId);
-  if (version === undefined) return null;
-  const notes = version ? version.notes : await detectedNotes(dir);
-  await updateProjectNotes(id, notes);
-  await writeJsonAtomic(path.join(dir, VERSIONS), { ...stored, current: version ? version.id : null });
-  return notes;
+  return withProjectLock(id, async () => {
+    const dir = projectDir(id);
+    const meta = dir && (await readMeta(dir));
+    if (!dir || !meta) return null;
+    const stored = await readVersions(dir);
+    const version = versionId === null ? null : stored.versions.find((v) => v.id === versionId);
+    if (version === undefined) return null;
+    const notes = version ? version.notes : await detectedNotes(dir);
+    await writeProjectNotesUnlocked(dir, meta, notes);
+    await writeJsonAtomic(path.join(dir, VERSIONS), { ...stored, current: version ? version.id : null });
+    return notes;
+  });
 }
 
 export async function deleteProject(id: string): Promise<boolean> {
-  const dir = projectDir(id);
-  if (!dir) return false;
-  await rm(dir, { recursive: true, force: true });
-  return true;
+  return withProjectLock(id, async () => {
+    const dir = projectDir(id);
+    if (!dir) return false;
+    await rm(dir, { recursive: true, force: true });
+    return true;
+  });
 }

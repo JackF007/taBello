@@ -1,0 +1,101 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+let dataDir = '';
+
+vi.mock('electron', () => ({
+  app: {
+    getPath: () => dataDir,
+  },
+}));
+
+const projects = await import('./projects');
+
+beforeAll(async () => {
+  dataDir = await mkdtemp(path.join(tmpdir(), 'tabello-projects-'));
+});
+
+afterAll(async () => {
+  await rm(dataDir, { recursive: true, force: true });
+});
+
+describe('projects persistence and validation', () => {
+  it('rejects malformed ids (path traversal protection)', async () => {
+    expect(await projects.getProject('../etc/passwd')).toBeNull();
+    expect(await projects.getProject('not-a-32-hex-id')).toBeNull();
+    expect(await projects.deleteProject('../escape')).toBe(false);
+  });
+
+  it('validates settings, notes, and vision payloads strictly', () => {
+    expect(
+      projects.isValidSettings({
+        instrument: 'guitar',
+        tuningId: 'standard',
+        tempo: 120,
+        capo: 2,
+        meter: '6/8',
+        chords: true,
+        techniques: true,
+        tempoChanges: true,
+        transpose: 0,
+        part: 'all',
+        videoHand: true,
+      }),
+    ).toBe(true);
+    expect(projects.isValidSettings({ instrument: 'piano' })).toBe(false);
+    expect(projects.isValidNotes([{ start: 0, duration: 0.5, pitch: 64, velocity: 0.8 }])).toBe(true);
+    expect(projects.isValidNotes([{ start: -1, duration: 0.5, pitch: 64, velocity: 0.8 }])).toBe(false);
+    expect(projects.isValidVision({ version: 1, frames: 10, closeUps: 4, windows: [{ time: 1.5, low: 5, high: 8 }] })).toBe(true);
+    expect(projects.isValidVision({ version: 2, frames: 10, closeUps: 4, windows: [] })).toBe(false);
+  });
+
+  it('creates, renames, versions, and handles concurrent writes atomically without corruption', async () => {
+    const audioFile = path.join(dataDir, 'riff.wav');
+    await writeFile(audioFile, Buffer.alloc(16));
+    const initialNotes = [{ start: 0, duration: 0.5, pitch: 64, velocity: 0.8 }];
+    const summary = await projects.createProject({
+      sourcePath: audioFile,
+      instrument: 'guitar',
+      notes: initialNotes,
+      durationSeconds: 10,
+    });
+    expect(summary.title).toBe('riff');
+
+    // Rename project
+    const renamed = await projects.renameProject(summary.id, 'My Blues Riff');
+    expect(renamed?.title).toBe('My Blues Riff');
+
+    // Fire concurrent note and settings writes on the same project
+    const editedNotes = [
+      { start: 0, duration: 0.5, pitch: 64, velocity: 0.8 },
+      { start: 0.5, duration: 0.5, pitch: 67, velocity: 0.75 },
+    ];
+    await Promise.all([
+      projects.updateProjectNotes(summary.id, editedNotes),
+      projects.updateProjectSettings(summary.id, { ...summary.settings, capo: 3 }),
+      projects.updateProjectNotes(summary.id, editedNotes),
+    ]);
+
+    const loaded = await projects.getProject(summary.id);
+    expect(loaded).not.toBeNull();
+    expect(loaded?.title).toBe('My Blues Riff');
+    expect(loaded?.settings.capo).toBe(3);
+    expect(loaded?.notes).toHaveLength(2);
+    expect(loaded?.baseNotes).toEqual(initialNotes);
+
+    // Save, rename, load, and delete versions
+    const saved = await projects.saveNoteVersion(summary.id, editedNotes);
+    expect(saved?.versions).toHaveLength(1);
+    const versionId = saved!.currentVersion;
+    const renamedVersions = await projects.renameNoteVersion(summary.id, versionId, 'Clean chorus');
+    expect(renamedVersions?.[0].name).toBe('Clean chorus');
+
+    const detected = await projects.loadNoteVersion(summary.id, null);
+    expect(detected).toEqual(initialNotes);
+
+    const afterDelete = await projects.deleteNoteVersion(summary.id, versionId);
+    expect(afterDelete?.versions).toHaveLength(0);
+  });
+});

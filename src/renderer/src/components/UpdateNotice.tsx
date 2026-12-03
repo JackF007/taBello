@@ -2,20 +2,21 @@ import { useEffect, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { tabello } from '@/lib/api';
+import { usePreferences } from '@/lib/preferences';
 import type { UpdateInfo } from '../../../shared/ipc';
 
 /** A bar at the top when a newer TaBello is out: a link to download it, nothing installed by itself. */
 const UpdateNotice = () => {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const { updatePreferences } = usePreferences();
 
   useEffect(() => {
     tabello?.getUpdate().then(setUpdate).catch(() => setUpdate(null));
   }, []);
 
   if (!update) return null;
-  const stopChecking = async () => {
-    const preferences = await tabello?.getPreferences();
-    if (preferences) await tabello?.setPreferences({ ...preferences, checkForUpdates: false });
+  const stopChecking = () => {
+    updatePreferences({ checkForUpdates: false });
     setUpdate(null);
   };
   return (

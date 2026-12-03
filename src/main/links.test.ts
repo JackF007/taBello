@@ -11,7 +11,10 @@ describe('links opened in the browser', () => {
   it('opens nothing else', () => {
     for (const url of [
       'https://example.com/malware',
-      'http://github.com/JackF007/taBello',
+      'https://github.com/someone/other',
+      'https://github.com/JackF007/taBello/releases/../../someone/other',
+      'https://user:pass@github.com/JackF007/taBello/issues',
+      'http://github.com/JackF007/taBello/issues',
       'https://github.com.evil.example/x',
       'https://evil.example/?https://github.com/',
       'file:///C:/Windows/System32/calc.exe',

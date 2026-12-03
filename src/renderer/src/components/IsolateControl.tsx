@@ -128,7 +128,7 @@ const IsolateControl = ({ instrumentName, checked, onCheckedChange, disabled }: 
             <DialogDescription>
               This deletes Demucs, the AI model (by Meta) that isolates an instrument from a band recording, and frees
               {model && ` ${megabytes(model.sizeBytes)}`}. Your transcriptions stay. TaBello still writes tabs; only <em>Isolate</em>{' '}
-              stops working until you download the model again, which TaBello then no longer does by itself.
+              stops working until you download the model again.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-0">

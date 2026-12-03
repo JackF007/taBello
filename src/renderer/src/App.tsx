@@ -2,6 +2,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter, Routes, Route } from "react-router-dom";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import UpdateNotice from "@/components/UpdateNotice";
@@ -19,7 +20,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWind
 // HashRouter: the app is served from a local origin, so routes must not depend on server-side rewrites.
 const App = () => (
   <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
+    <TooltipProvider delayDuration={300}>
       <Toaster />
       <HashRouter>
         <div className="flex flex-col min-h-screen">
@@ -32,12 +33,14 @@ const App = () => (
             </p>
           )}
           <main className="flex-grow">
-            <Routes>
-              <Route path="/" element={<TranscribePage />} />
-              <Route path="/library" element={<LibraryPage />} />
-              <Route path="/project/:id" element={<ProjectPage />} />
-              <Route path="*" element={<NotFound />} />
-            </Routes>
+            <ErrorBoundary>
+              <Routes>
+                <Route path="/" element={<TranscribePage />} />
+                <Route path="/library" element={<LibraryPage />} />
+                <Route path="/project/:id" element={<ProjectPage />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </ErrorBoundary>
           </main>
           <Footer />
         </div>

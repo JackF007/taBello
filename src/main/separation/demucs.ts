@@ -5,11 +5,12 @@
 import * as ort from 'onnxruntime-web';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { PipelineError } from '../transcription/pipeline';
 import { ispec, magnitude, spec, type ComplexTensor, type Tensor } from './demucs-js/dsp.js';
 
 export const DEMUCS_SAMPLE_RATE = 44100;
-/** The model's sources, in output order. */
-export const DEMUCS_SOURCES = ['drums', 'bass', 'other', 'vocals'] as const;
+/** The model's sources, in output order (4-stem htdemucs; 6-stem htdemucs_6s appends guitar, piano). */
+export const DEMUCS_SOURCES = ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano'] as const;
 export type DemucsSource = (typeof DEMUCS_SOURCES)[number];
 
 const SEGMENT = Math.floor(7.8 * DEMUCS_SAMPLE_RATE);
@@ -78,7 +79,8 @@ export async function separateSource(left: Float32Array, right: Float32Array, so
     const [freqName, timeName] = session.outputNames;
     const sourceIndex = DEMUCS_SOURCES.indexOf(source);
     const length = left.length;
-    const stride = Math.floor((1 - (options.overlap ?? 0.25)) * SEGMENT);
+    const overlap = Math.min(0.75, Math.max(0, options.overlap ?? 0.25));
+    const stride = Math.max(1, Math.floor((1 - overlap) * SEGMENT));
 
     // Triangular weights cross-fade overlapping chunks.
     const weight = new Float32Array(SEGMENT);
@@ -90,27 +92,38 @@ export async function separateSource(left: Float32Array, right: Float32Array, so
     const weights = new Float32Array(length);
     const total = Math.ceil(length / stride);
     for (let chunk = 0, offset = 0; offset < length; chunk++, offset += stride) {
-      if (options.signal?.aborted) throw new Error('aborted');
+      if (options.signal?.aborted) throw new PipelineError('cancelled', 'Transcription cancelled.');
       const chunkLength = Math.min(SEGMENT, length - offset);
       const mix = paddedChunk(left, right, offset, chunkLength, SEGMENT);
       const z = spec(mix);
       const magspec = magnitude(z);
-      const results = await session.run({
-        [mixName]: new ort.Tensor('float32', mix.data as Float32Array, mix.shape as number[]),
-        [specName]: new ort.Tensor('float32', magspec.data as Float32Array, magspec.shape as number[]),
-      });
-      const outX = results[freqName];
-      const outXt = results[timeName];
-      // Spectrogram branch (inverse STFT of the masked spectrum) + waveform branch, for one source.
-      const fromSpec = ispec(sourceMask({ data: outX.data as Float32Array, shape: outX.dims }, sourceIndex), SEGMENT);
-      const wave = outXt.data as Float32Array;
-      const waveBase = sourceIndex * 2 * SEGMENT;
-      const trim = Math.floor((SEGMENT - chunkLength) / 2);
-      for (let t = 0; t < chunkLength; t++) {
-        const i = trim + t;
-        const sample = (wave[waveBase + i] + wave[waveBase + SEGMENT + i] + fromSpec.data[i] + fromSpec.data[SEGMENT + i]) / 2;
-        out[offset + t] += weight[t] * sample;
-        weights[offset + t] += weight[t];
+      const mixTensor = new ort.Tensor('float32', mix.data as Float32Array, mix.shape as number[]);
+      const specTensor = new ort.Tensor('float32', magspec.data as Float32Array, magspec.shape as number[]);
+      let results: ort.InferenceSession.OnnxValueMapType | undefined;
+      try {
+        results = await session.run({ [mixName]: mixTensor, [specName]: specTensor });
+        const outX = results[freqName];
+        const outXt = results[timeName];
+        // Support 6-stem models automatically when loaded; fall back from 'guitar' to 'other' on 4-stem models.
+        const stemCount = outXt.dims[1] ?? 4;
+        const resolvedIndex = sourceIndex < stemCount ? sourceIndex : DEMUCS_SOURCES.indexOf('other');
+        // Spectrogram branch (inverse STFT of the masked spectrum) + waveform branch, for one source.
+        const fromSpec = ispec(sourceMask({ data: outX.data as Float32Array, shape: outX.dims }, resolvedIndex), SEGMENT);
+        const wave = outXt.data as Float32Array;
+        const waveBase = resolvedIndex * 2 * SEGMENT;
+        const trim = Math.floor((SEGMENT - chunkLength) / 2);
+        for (let t = 0; t < chunkLength; t++) {
+          const i = trim + t;
+          const sample = (wave[waveBase + i] + wave[waveBase + SEGMENT + i] + fromSpec.data[i] + fromSpec.data[SEGMENT + i]) / 2;
+          out[offset + t] += weight[t] * sample;
+          weights[offset + t] += weight[t];
+        }
+      } finally {
+        mixTensor.dispose();
+        specTensor.dispose();
+        if (results) {
+          for (const tensor of Object.values(results)) tensor.dispose();
+        }
       }
       options.onProgress?.(Math.min(1, (chunk + 1) / total));
     }

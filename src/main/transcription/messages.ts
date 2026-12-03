@@ -12,6 +12,11 @@ export interface WorkerRequest {
   separation?: { modelPath: string; source: DemucsSource };
 }
 
+/** Main → transcription worker. */
+export type MainToWorkerMessage =
+  | { type: 'start'; request: WorkerRequest }
+  | { type: 'cancel' };
+
 /** Transcription worker → main. */
 export type WorkerMessage =
   | { type: 'progress'; progress: TranscriptionProgress }

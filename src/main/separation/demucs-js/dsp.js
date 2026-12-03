@@ -1,5 +1,39 @@
+const fftTables = new Map();
+const hannCache = new Map();
+
+function getFftTable(n) {
+    let table = fftTables.get(n);
+    if (table) return table;
+    const bitrev = new Uint32Array(n);
+    const bits = Math.log2(n);
+    for (let i = 0; i < n; i++) {
+        let rev = 0;
+        let x = i;
+        for (let b = 0; b < bits; b++) {
+            rev = (rev << 1) | (x & 1);
+            x >>= 1;
+        }
+        bitrev[i] = rev;
+    }
+    const stages = [];
+    for (let len = 2; len <= n; len <<= 1) {
+        const halfLen = len >> 1;
+        const cos = new Float32Array(halfLen);
+        const sin = new Float32Array(halfLen);
+        const step = (-2 * Math.PI) / len;
+        for (let j = 0; j < halfLen; j++) {
+            cos[j] = Math.cos(step * j);
+            sin[j] = Math.sin(step * j);
+        }
+        stages.push({ len, halfLen, cos, sin });
+    }
+    table = { bitrev, stages };
+    fftTables.set(n, table);
+    return table;
+}
+
 /**
- * Cooley-Tukey FFT algorithm
+ * Cooley-Tukey FFT algorithm with cached bit-reversal and twiddle tables.
  */
 export function fft(realInput, imagInput = null) {
     const n = realInput.length;
@@ -7,40 +41,37 @@ export function fft(realInput, imagInput = null) {
     if ((n & (n - 1)) !== 0) {
         throw new Error('FFT size must be power of 2');
     }
-    const real = new Float32Array(realInput);
-    const imag = imagInput ? new Float32Array(imagInput) : new Float32Array(n);
-    // Bit-reversal permutation
-    let j = 0;
-    for (let i = 0; i < n - 1; i++) {
-        if (i < j) {
-            [real[i], real[j]] = [real[j], real[i]];
-            [imag[i], imag[j]] = [imag[j], imag[i]];
+    const { bitrev, stages } = getFftTable(n);
+    const real = new Float32Array(n);
+    const imag = new Float32Array(n);
+    if (imagInput) {
+        for (let i = 0; i < n; i++) {
+            const r = bitrev[i];
+            real[r] = realInput[i];
+            imag[r] = imagInput[i];
         }
-        let k = n >> 1;
-        while (k <= j) {
-            j -= k;
-            k >>= 1;
+    } else {
+        for (let i = 0; i < n; i++) {
+            real[bitrev[i]] = realInput[i];
         }
-        j += k;
     }
     // Cooley-Tukey decimation-in-time
-    for (let len = 2; len <= n; len <<= 1) {
-        const halfLen = len >> 1;
-        const angle = (-2 * Math.PI) / len;
+    for (let s = 0; s < stages.length; s++) {
+        const { len, halfLen, cos, sin } = stages[s];
         for (let i = 0; i < n; i += len) {
-            let wr = 1, wi = 0;
             for (let j = 0; j < halfLen; j++) {
                 const k = i + j;
                 const l = k + halfLen;
-                const tr = wr * real[l] - wi * imag[l];
-                const ti = wr * imag[l] + wi * real[l];
+                const wr = cos[j];
+                const wi = sin[j];
+                const rl = real[l];
+                const il = imag[l];
+                const tr = wr * rl - wi * il;
+                const ti = wr * il + wi * rl;
                 real[l] = real[k] - tr;
                 imag[l] = imag[k] - ti;
                 real[k] += tr;
                 imag[k] += ti;
-                const wtemp = wr;
-                wr = wtemp * Math.cos(angle) - wi * Math.sin(angle);
-                wi = wtemp * Math.sin(angle) + wi * Math.cos(angle);
             }
         }
     }
@@ -67,10 +98,13 @@ export function ifft(realInput, imagInput) {
     return result;
 }
 export function hannWindow(n) {
+    let cached = hannCache.get(n);
+    if (cached) return cached;
     const window = new Float32Array(n);
     for (let i = 0; i < n; i++) {
         window[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / n));
     }
+    hannCache.set(n, window);
     return window;
 }
 /**

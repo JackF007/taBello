@@ -92,13 +92,13 @@ const Fretboard = ({ strings, colors, capo, frets, notes, onPick }: FretboardPro
         </text>
       ))}
 
-      {/* Strings: the low ones thicker. */}
+      {/* Strings: the low ones (lowest index) thicker, high ones thinner. */}
       {strings.map((name, s) => (
         <g key={s}>
           <text x={NUT - 22} y={y(s) + 4} textAnchor="middle" fontSize="12" fontWeight="600" fill={colors[s % colors.length]}>
             {name}
           </text>
-          <line x1={NUT} x2={RIGHT} y1={y(s)} y2={y(s)} stroke="#d6d4e8" strokeWidth={0.8 + s * 0.38} opacity="0.75" />
+          <line x1={NUT} x2={RIGHT} y1={y(s)} y2={y(s)} stroke="#d6d4e8" strokeWidth={0.8 + (count - 1 - s) * 0.38} opacity="0.75" />
         </g>
       ))}
 
@@ -115,7 +115,8 @@ const Fretboard = ({ strings, colors, capo, frets, notes, onPick }: FretboardPro
       {notes.map((note) => {
         const color = colors[note.string % colors.length];
         const open = note.fret === capo;
-        const cx = open ? (capo > 0 ? wire(capo) + 10 : NUT - 42) : fingerX(note.fret);
+        // Place open-string rings on the capo bar itself (not past it, avoiding fret-1 collisions at high capos).
+        const cx = open ? (capo > 0 ? wire(capo) - 4 : NUT - 42) : fingerX(note.fret);
         const cy = y(note.string);
         if (note.alternative) {
           // Beyond the frets drawn: still offered by the note's bar, not here.
@@ -129,7 +130,12 @@ const Fretboard = ({ strings, colors, capo, frets, notes, onPick }: FretboardPro
               aria-label={label}
               className="fret-alternative cursor-pointer"
               onClick={() => onPick?.(note.string)}
-              onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onPick?.(note.string)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onPick?.(note.string);
+                }
+              }}
             >
               <title>{label}</title>
               <circle cx={cx} cy={cy} r="10.5" fill="#0d0c1b" stroke={color} strokeWidth="2" strokeDasharray="3 2.5" />

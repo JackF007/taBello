@@ -1,13 +1,14 @@
-import { app, BrowserWindow, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, session, shell } from 'electron';
 import path from 'node:path';
-import { prepareSeparationModel, registerIpcHandlers, startUpdateCheck } from './ipc';
+import { cleanStaleModelFiles, registerIpcHandlers, shutdownSeparationModel, startUpdateCheck } from './ipc';
 import { isExternalLink } from './links';
-import { log, logError, startLog } from './log';
+import { log, logError, logFile, startLog } from './log';
 import { APP_HOST, APP_SCHEME, APP_URL, handleProtocols, registerSchemes } from './protocols';
 import { cancelTranscription } from './transcription/service';
 
 const PRELOAD_PATH = path.join(import.meta.dirname, '../preload/index.cjs');
 const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL;
+const DEV_SERVER_ORIGIN = DEV_SERVER_URL ? new URL(DEV_SERVER_URL).origin : null;
 
 // Watching the fretting hand (MediaPipe) needs WebGL. Machines with a working GPU have it; those
 // without one (virtual machines, remote desktops, blocklisted drivers) do not, and Electron — unlike
@@ -19,10 +20,14 @@ app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 registerSchemes();
 
 function isTrustedUrl(url: string): boolean {
-  if (DEV_SERVER_URL) return url.startsWith(DEV_SERVER_URL);
-  // Not `URL.origin`: Node reports "null" as the origin of custom schemes.
-  const { protocol, host } = new URL(url);
-  return protocol === `${APP_SCHEME}:` && host === APP_HOST;
+  try {
+    const parsed = new URL(url);
+    if (DEV_SERVER_ORIGIN) return parsed.origin === DEV_SERVER_ORIGIN;
+    // Not `URL.origin`: Node reports "null" as the origin of custom schemes.
+    return parsed.protocol === `${APP_SCHEME}:` && parsed.host === APP_HOST;
+  } catch {
+    return false;
+  }
 }
 
 function createWindow(): BrowserWindow {
@@ -60,7 +65,26 @@ function createWindow(): BrowserWindow {
   window.webContents.on('console-message', ({ level, message, lineNumber }) => {
     if (level === 'error') log('error', `Page: ${message} (line ${lineNumber})`);
   });
-  window.webContents.on('render-process-gone', (_event, details) => log('error', `The window's process stopped: ${details.reason}`));
+  window.webContents.on('render-process-gone', (_event, details) => {
+    log('error', `The window's process stopped: ${details.reason}`);
+    if (details.reason === 'clean-exit') return;
+    void dialog
+      .showMessageBox(window, {
+        type: 'error',
+        title: 'TaBello stopped unexpectedly',
+        message: 'The display process stopped unexpectedly.',
+        detail: `Reason: ${details.reason}. Your saved projects are safe on disk.`,
+        buttons: ['Reload TaBello', 'Show log', 'Close'],
+        defaultId: 0,
+      })
+      .then(({ response }) => {
+        if (response === 0 && !window.isDestroyed()) void window.loadURL(DEV_SERVER_URL ?? APP_URL);
+        else if (response === 1) {
+          const file = logFile();
+          if (file) shell.showItemInFolder(file);
+        }
+      });
+  });
 
   void window.loadURL(DEV_SERVER_URL ?? APP_URL);
   return window;
@@ -69,6 +93,10 @@ function createWindow(): BrowserWindow {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-attach-webview', (event) => event.preventDefault());
+  });
+
   app.on('second-instance', () => {
     const [window] = BrowserWindow.getAllWindows();
     if (!window) return;
@@ -87,11 +115,13 @@ if (!app.requestSingleInstanceLock()) {
 
     // TaBello never needs camera, microphone, notifications, etc.; only the video's full-screen button.
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => callback(permission === 'fullscreen'));
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === 'fullscreen');
 
     handleProtocols();
     registerIpcHandlers(isTrustedUrl);
     createWindow();
-    prepareSeparationModel();
+    // Clean up any partial model downloads left by an abrupt exit; model download itself is opt-in.
+    void cleanStaleModelFiles();
     startUpdateCheck();
 
     app.on('activate', () => {
@@ -103,5 +133,8 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform !== 'darwin') app.quit();
   });
 
-  app.on('before-quit', () => cancelTranscription());
+  app.on('before-quit', () => {
+    cancelTranscription();
+    shutdownSeparationModel();
+  });
 }

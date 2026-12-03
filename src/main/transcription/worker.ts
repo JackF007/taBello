@@ -20,36 +20,38 @@ const progress = (stage: 'extracting' | 'separating' | 'transcribing') => (fract
   post({ type: 'progress', progress: { stage, fraction } });
 
 /** Decodes the recording for Basic Pitch, isolating one instrument first when asked. */
-async function loadAudio(data: WorkerRequest): Promise<Float32Array> {
-  if (!data.separation) return decodeAudio(data.ffmpegPath, data.inputPath, { onProgress: progress('extracting') });
+async function loadAudio(data: WorkerRequest, signal: AbortSignal): Promise<Float32Array> {
+  if (!data.separation) return decodeAudio(data.ffmpegPath, data.inputPath, { onProgress: progress('extracting'), signal });
 
-  // Demucs works on stereo 44.1 kHz audio.
-  const stereo = await decodeAudio(data.ffmpegPath, data.inputPath, {
+  // Demucs works on stereo 44.1 kHz audio; de-interleave directly to minimize peak RAM.
+  const { left, right } = await decodeStereoPlanar(data.ffmpegPath, data.inputPath, {
     sampleRate: DEMUCS_SAMPLE_RATE,
-    channels: 2,
     maxSeconds: MAX_SEPARATION_SECONDS,
     onProgress: progress('extracting'),
+    signal,
   });
-  const frames = stereo.length / 2;
-  const left = new Float32Array(frames);
-  const right = new Float32Array(frames);
-  for (let i = 0; i < frames; i++) {
-    left[i] = stereo[2 * i];
-    right[i] = stereo[2 * i + 1];
-  }
   progress('separating')(0);
   const isolated = await separateSource(left, right, data.separation.source, {
     modelPath: data.separation.modelPath,
     wasmDir: ORT_DIR,
     threads: Math.min(8, availableParallelism()),
     onProgress: progress('separating'),
+    signal,
   });
   return halveSampleRate(isolated);
 }
 
-process.parentPort.once('message', async ({ data }: { data: WorkerRequest }) => {
+const controller = new AbortController();
+
+process.parentPort.on('message', async ({ data: message }: { data: MainToWorkerMessage }) => {
+  if (message.type === 'cancel') {
+    controller.abort();
+    return;
+  }
+  const data = message.request;
   try {
-    const audio = await loadAudio(data);
+    const audio = await loadAudio(data, controller.signal);
+    if (controller.signal.aborted) throw new PipelineError('cancelled', 'Transcription cancelled.');
 
     const { minHz, maxHz } = INSTRUMENTS[data.instrument];
     progress('transcribing')(0);
@@ -74,10 +76,13 @@ process.parentPort.once('message', async ({ data }: { data: WorkerRequest }) => 
     }
     post({ type: 'result', notes, durationSeconds, ...(metronome ? { metronome } : {}) });
   } catch (error) {
-    if (error instanceof PipelineError) {
+    if (controller.signal.aborted) {
+      post({ type: 'error', code: 'cancelled', message: 'Transcription cancelled.' });
+    } else if (error instanceof PipelineError) {
       post({ type: 'error', code: error.code, message: error.message });
     } else {
       post({ type: 'error', code: 'failed', message: error instanceof Error ? error.message : String(error) });
     }
+    process.exit(0);
   }
 });

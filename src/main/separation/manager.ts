@@ -4,7 +4,7 @@
 import { access, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { SeparationModelStatus } from '../../shared/ipc';
-import { deleteModel, downloadModel, importModel, isModelInstalled, MODEL_SOURCE, ModelError, type DownloadOptions } from './model';
+import { cleanStalePartFiles, deleteModel, downloadModel, importModel, isModelInstalled, MODEL_SOURCE, ModelError, type DownloadOptions } from './model';
 
 /** Present when the user removed the model or stopped its download: no automatic download then. */
 const DECLINED_FILE = 'no-automatic-download';
@@ -25,8 +25,13 @@ export class SeparationModelManager {
   private progress: number | null = null;
   private error: string | null = null;
   private lastNotified = -1;
+  private shuttingDown = false;
 
   constructor(private readonly options: ModelManagerOptions) {}
+
+  async cleanStale(): Promise<void> {
+    await cleanStalePartFiles(this.options.dir);
+  }
 
   async status(): Promise<SeparationModelStatus> {
     return {
@@ -39,7 +44,7 @@ export class SeparationModelManager {
     };
   }
 
-  /** At startup: downloads the model unless it is installed or the user said no. */
+  /** Optional auto-ensure helper (not called on startup; kept for opt-in / test workflows). */
   async ensure(): Promise<void> {
     if ((await this.installed()) || (await this.declined())) return;
     await this.download().catch(() => undefined);
@@ -50,6 +55,7 @@ export class SeparationModelManager {
     if (this.running) return this.running;
     const controller = new AbortController();
     this.controller = controller;
+    this.shuttingDown = false;
     this.progress = 0;
     this.error = null;
     this.running = (async () => {
@@ -70,8 +76,11 @@ export class SeparationModelManager {
           },
         });
       } catch (error) {
-        if (error instanceof ModelError && error.code === 'cancelled') await this.decline();
-        else this.error = error instanceof Error ? error.message : String(error);
+        if (error instanceof ModelError && error.code === 'cancelled') {
+          if (!this.shuttingDown) await this.decline();
+        } else {
+          this.error = error instanceof Error ? error.message : String(error);
+        }
         throw error;
       } finally {
         this.running = null;
@@ -90,6 +99,12 @@ export class SeparationModelManager {
     this.controller?.abort();
   }
 
+  /** Aborts any in-flight download when quitting the app without recording a user decline. */
+  shutdown(): void {
+    this.shuttingDown = true;
+    this.controller?.abort();
+  }
+
   /** Frees the disk space; the model comes back only when the user asks. */
   async remove(): Promise<SeparationModelStatus> {
     this.cancel();
@@ -102,6 +117,10 @@ export class SeparationModelManager {
 
   /** Installs a copy of the model the user already has. */
   async import(file: string): Promise<SeparationModelStatus> {
+    this.shuttingDown = true;
+    this.controller?.abort();
+    await this.running?.catch(() => undefined);
+    this.shuttingDown = false;
     await importModel(this.options.dir, file, this.options.source?.expected);
     this.error = null;
     await this.notify();
