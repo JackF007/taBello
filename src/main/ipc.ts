@@ -205,12 +205,16 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean): voi
     });
   });
 
-  handle(IpcChannels.transcribeProjectAgain, async (event, projectId: unknown, instrument: unknown): Promise<IpcResult<ProjectSummary>> => {
+  handle(IpcChannels.transcribeProjectAgain, async (event, projectId: unknown, instrument: unknown, isolateAsked: unknown): Promise<IpcResult<ProjectSummary>> => {
     const project = typeof projectId === 'string' ? await projects.getProject(projectId) : null;
-    if (!project || !isInstrumentId(instrument)) return fail('invalid', 'Unknown project.');
+    if (!project || !isInstrumentId(instrument) || (isolateAsked !== undefined && typeof isolateAsked !== 'boolean')) return fail('invalid', 'Unknown project.');
     if (!project.sourceAvailable) return fail('not-found', 'The recording of this tab was moved or deleted, so TaBello cannot listen to it again.');
-    // Isolated like the first time, if the model is still there.
-    const isolate = project.isolated === true && (await modelKeeper().status()).installed;
+    const installed = (await modelKeeper().status()).installed;
+    if (isolateAsked === true && !installed) {
+      return fail('failed', 'The model that isolates an instrument is not on this computer yet. Download it from Isolate on the Transcribe page, then try again.');
+    }
+    // As asked, or isolated like the first time if the model is still there.
+    const isolate = (isolateAsked ?? project.isolated === true) && installed;
     return runTranscription(event, { inputPath: project.sourcePath, instrument, sensitivity: 'normal', isolate, title: project.title });
   });
 

@@ -982,6 +982,9 @@ export function detectCapo(notes: NoteEvent[], options: FingeringOptions, maxCap
   return best.cost < baseline * 0.8 ? best.capo : 0;
 }
 
+/** Share of notes a half step below the lowest string that it takes to retune for them. */
+const HALF_STEP_BELOW_SHARE = 0.08;
+
 // Keys whose chords are open shapes in standard tuning.
 const OPEN_MAJOR_KEYS = [0, 2, 4, 7, 9]; // C D E G A
 const OPEN_MINOR_KEYS = [2, 4, 9]; // Dm Em Am
@@ -989,7 +992,9 @@ const OPEN_MINOR_KEYS = [2, 4, 9]; // Dm Em Am
 /**
  * Picks the most likely tuning among the instrument's common ones (the first is the default).
  * A tuning is ruled out when more than 2% of the notes are below its lowest string — that is how a
- * drop D, a 5-string bass or a low-G ukulele shows up. When the default tuning can play every note,
+ * drop D, a 5-string bass or a low-G ukulele shows up. Notes just a half step below are not enough
+ * unless there are many: a band's bass under a guitar in standard tuning gives a few (E♭ under E),
+ * while a guitar really tuned half a step down plays its open low string again and again. When the default tuning can play every note,
  * only a whole retuning (every string lowered alike, as half a step down) is considered, and only
  * when it turns an awkward key into open shapes (E♭ played as E) and makes the part clearly easier:
  * open strings elsewhere make many parts a little easier without anyone retuning for them.
@@ -1001,8 +1006,10 @@ export function detectTuning(notes: NoteEvent[], tunings: Tuning[], options: Omi
 
   const evaluate = (tuning: Tuning) => {
     const lowest = Math.min(...tuning.strings);
-    const tooLow = notes.filter((n) => n.pitch < lowest).length / notes.length;
-    return { tuning, playable: tooLow <= 0.02, cost: arrange(notes, { ...options, tuning: tuning.strings }).cost };
+    const below = notes.filter((n) => n.pitch < lowest);
+    const tooLow = below.length / notes.length;
+    const halfStepOnly = below.every((n) => n.pitch === lowest - 1);
+    return { tuning, playable: tooLow <= (halfStepOnly ? HALF_STEP_BELOW_SHARE : 0.02), cost: arrange(notes, { ...options, tuning: tuning.strings }).cost };
   };
   const results = candidates.map(evaluate);
   const baseline = results[0];

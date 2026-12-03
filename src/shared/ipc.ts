@@ -289,10 +289,11 @@ export interface TabelloApi {
   /** Transcribes one of the bundled sample recordings (see shared/samples.ts). */
   transcribeSample(sampleId: string, request: TranscriptionRequest): Promise<IpcResult<ProjectSummary>>;
   /**
-   * Listens to a project's recording again for another part (the bass of a guitar tab), isolated if
-   * the project was; saves it as a new project, the first one is kept.
+   * Listens to a project's recording again for another part (the bass of a guitar tab), or with the
+   * instrument isolated from the band (`isolate`; by default, isolated if the project was); saves it
+   * as a new project, the first one is kept.
    */
-  transcribeProjectAgain(projectId: string, instrument: InstrumentId): Promise<IpcResult<ProjectSummary>>;
+  transcribeProjectAgain(projectId: string, instrument: InstrumentId, isolate?: boolean): Promise<IpcResult<ProjectSummary>>;
   cancelTranscription(): Promise<void>;
   /** Returns an unsubscribe function. */
   onTranscriptionProgress(listener: (progress: TranscriptionProgress) => void): () => void;

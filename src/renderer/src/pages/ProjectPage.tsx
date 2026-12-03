@@ -222,6 +222,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   const [editCount, setEditCount] = useState(0);
   // An instrument of another part, waiting for the user to have it transcribed.
   const [otherPart, setOtherPart] = useState<InstrumentId | null>(null);
+  const [isolateAgain, setIsolateAgain] = useState(false);
   const [media, setMedia] = useState<HTMLMediaElement | null>(null);
   const [mediaError, setMediaError] = useState(false);
   const queryClient = useQueryClient();
@@ -283,6 +284,14 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     [detectionNotes, instrument, timing],
   );
   const tuning = settings.tuningId === null ? detectedTuning : getTuning(settings.instrument, settings.tuningId);
+  // Notes lower than the tuning's lowest string: in a recording not isolated, other instruments
+  // (a bass under a guitar) are heard too.
+  const band = useMemo(() => {
+    if (project.isolated || settings.instrument === 'bass' || notes.length === 0) return false;
+    const lowest = Math.min(...tuning.strings);
+    const below = notes.filter((n) => n.pitch < lowest).length;
+    return below >= 2 && below / notes.length >= 0.01;
+  }, [project.isolated, settings.instrument, notes, tuning]);
   const key = useMemo(() => detectKey(detectionNotes, isReentrantTuning(tuning.strings)), [detectionNotes, tuning.strings]);
   // Transposed, the part is written and played higher or lower than the recording.
   const transpose = settings.transpose;
@@ -902,6 +911,13 @@ const ProjectEditor = ({ project }: { project: Project }) => {
           </SelectContent>
         </Select>
         <SwitchPartDialog project={project} from={settings.instrument} to={otherPart} onClose={() => setOtherPart(null)} />
+        <SwitchPartDialog
+          project={project}
+          from={settings.instrument}
+          to={isolateAgain ? settings.instrument : null}
+          isolate
+          onClose={() => setIsolateAgain(false)}
+        />
 
         <Select value={settings.part} onValueChange={(value) => updateSettings({ ...settings, part: value as PartId })}>
           <SelectTrigger id="part" className={CHIP} aria-label="Part" title="Two guitars, or a melody over its accompaniment: write one of them">
@@ -1147,6 +1163,23 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         <p className="text-sm text-muted-foreground">
           The original file is no longer at <code>{project.sourcePath}</code>, so it can't be played back.
         </p>
+      )}
+
+      {band && (
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-gh-yellow/50 bg-gh-yellow/10 px-4 py-3 text-sm text-gh-yellow"
+          role="status"
+          data-testid="band-warning"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">
+            Some notes are lower than the {instrument.name.toLowerCase()} can play: other instruments (a bass?) seem to play along,
+            and their notes can end up in the tab.
+          </span>
+          <Button size="sm" variant="outline" className="rounded-full" onClick={() => setIsolateAgain(true)}>
+            Isolate the {instrument.name.toLowerCase()}
+          </Button>
+        </div>
       )}
 
       <ScoreView

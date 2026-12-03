@@ -14,14 +14,17 @@ interface SwitchPartDialogProps {
   from: InstrumentId;
   /** The instrument chosen, of another part; null when closed. */
   to: InstrumentId | null;
+  /** Listen again to the same instrument, isolated from the band. */
+  isolate?: boolean;
   onClose: () => void;
 }
 
 /**
  * Switching to an instrument that plays another part (the bass of a guitar tab) cannot reuse the
- * notes: TaBello listens to the recording again for that part and opens it as a new project.
+ * notes: TaBello listens to the recording again for that part and opens it as a new project. The
+ * same goes for isolating the instrument from a band it was not isolated from.
  */
-const SwitchPartDialog = ({ project, from, to, onClose }: SwitchPartDialogProps) => {
+const SwitchPartDialog = ({ project, from, to, isolate = false, onClose }: SwitchPartDialogProps) => {
   const [progress, setProgress] = useState<TranscriptionProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -37,13 +40,13 @@ const SwitchPartDialog = ({ project, from, to, onClose }: SwitchPartDialogProps)
   if (!to) return null;
   const target = INSTRUMENTS[to].name.toLowerCase();
   const current = INSTRUMENTS[from].name.toLowerCase();
-  const stages = project.isolated ? ISOLATE_STAGES : STAGES;
+  const stages = project.isolated || isolate ? ISOLATE_STAGES : STAGES;
 
   const start = async () => {
     setError(null);
     setProgress({ stage: 'starting', fraction: 0 });
     try {
-      const result = await requireApi().transcribeProjectAgain(project.id, to);
+      const result = await requireApi().transcribeProjectAgain(project.id, to, isolate || undefined);
       if (result.ok) {
         await queryClient.invalidateQueries({ queryKey: ['projects'] });
         onClose();
@@ -62,13 +65,25 @@ const SwitchPartDialog = ({ project, from, to, onClose }: SwitchPartDialogProps)
     <Dialog open onOpenChange={(open) => !open && !running && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Transcribe the {target}?</DialogTitle>
-          <DialogDescription>
-            The {target} plays another part than the {current}, so its notes cannot be rewritten from this tab. TaBello listens to
-            the recording again for the {target}
-            {project.isolated ? ', isolating it from the band as before,' : ''} and opens it as a new project. This {current} tab
-            stays in your Library.
-          </DialogDescription>
+          {isolate ? (
+            <>
+              <DialogTitle>Isolate the {target}?</DialogTitle>
+              <DialogDescription>
+                TaBello takes the {target} out of the mix, leaving the other instruments aside, and transcribes it again as a new
+                project. It takes about as long as the recording. This tab stays in your Library.
+              </DialogDescription>
+            </>
+          ) : (
+            <>
+              <DialogTitle>Transcribe the {target}?</DialogTitle>
+              <DialogDescription>
+                The {target} plays another part than the {current}, so its notes cannot be rewritten from this tab. TaBello listens
+                to the recording again for the {target}
+                {project.isolated ? ', isolating it from the band as before,' : ''} and opens it as a new project. This {current}{' '}
+                tab stays in your Library.
+              </DialogDescription>
+            </>
+          )}
         </DialogHeader>
         {running && (
           <div className="space-y-2" role="status">
@@ -85,11 +100,9 @@ const SwitchPartDialog = ({ project, from, to, onClose }: SwitchPartDialogProps)
           ) : (
             <>
               <Button variant="outline" onClick={onClose}>
-                Keep the {current}
+                {isolate ? 'Not now' : `Keep the ${current}`}
               </Button>
-              <Button onClick={() => void start()}>
-                Transcribe the {target}
-              </Button>
+              <Button onClick={() => void start()}>{isolate ? `Isolate the ${target}` : `Transcribe the ${target}`}</Button>
             </>
           )}
         </DialogFooter>
