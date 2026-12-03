@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowLeft, Check, ChevronDown, Download, History, Loader2, Minus, Plus, Sparkles, Timer, Trash2, Undo2, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Download, History, Keyboard, Loader2, Minus, Pencil, Plus, PlusCircle, Printer, Redo2, Sparkles, Timer, Trash2, Undo2, X } from 'lucide-react';
 import InstrumentIcon from '@/components/InstrumentIcon';
 import NoteValueIcon from '@/components/NoteValueIcon';
 import ScoreView, { type NoteDrag, type ScoreViewHandle } from '@/components/ScoreView';
@@ -44,6 +44,7 @@ import { partNotes } from '@/lib/music/parts';
 import { toGuitarPro } from '@/lib/music/guitarPro';
 import { clickBarPhase, clickGrid, detectTempoChanges } from '@/lib/music/tempo';
 import { alphaTexPitch, detectKey, detectMeter, estimateTempo, makeKey } from '@/lib/music/theory';
+import { isOverlayOpen } from '@/lib/overlay';
 import { MAX_TRANSPOSE, projectMediaUrl, type PartId, type ExportFormat, type HandVision, type NoteEvent, type Project, type ProjectSettings } from '../../../shared/ipc';
 import { assessNotes } from '../../../shared/music-signal';
 import { getTuning, INSTRUMENTS, MAX_CAPO, samePart, type InstrumentId } from '../../../shared/instruments';
@@ -603,7 +604,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     ) {
       return;
     }
-    if (document.querySelector('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]')) return;
+    if (isOverlayOpen()) return;
     const lower = e.key.toLowerCase();
     if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
@@ -1113,7 +1114,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
           />
         ) : (
           // No controls of its own: the player's Original button plays it, with the score following.
-          <audio ref={setMedia} src={mediaUrl} preload="auto" className="hidden" aria-label="Original recording" />
+          <audio ref={setMedia} src={mediaUrl} preload="auto" onError={() => setMediaError(true)} className="hidden" aria-label="Original recording" />
         )
       ) : (
         <p className="text-sm text-muted-foreground">
@@ -1264,6 +1265,27 @@ const ProjectEditor = ({ project }: { project: Project }) => {
           </>
         }
       />
+
+      <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Keyboard className="h-5 w-5 text-gh-orange" /> Keyboard shortcuts
+            </DialogTitle>
+            <DialogDescription>Edit and practice without reaching for the mouse.</DialogDescription>
+          </DialogHeader>
+          <dl className="divide-y divide-border/60 text-sm">
+            {SHORTCUTS.map(([keys, action]) => (
+              <div key={keys} className="flex items-center justify-between gap-4 py-2">
+                <dt className="text-muted-foreground">{action}</dt>
+                <dd className="shrink-0">
+                  <kbd className="rounded-md border bg-secondary px-2 py-0.5 font-mono text-xs text-foreground">{keys}</kbd>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </DialogContent>
+      </Dialog>
 
       {assessNotes(notes, project.durationSeconds) === 'thin' && (
         <div

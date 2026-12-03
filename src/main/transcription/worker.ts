@@ -5,9 +5,9 @@ import path from 'node:path';
 import { MAX_SEPARATION_SECONDS, type ClickTrack } from '../../shared/ipc';
 import { INSTRUMENTS } from '../../shared/instruments';
 import { DEMUCS_SAMPLE_RATE, halveSampleRate, separateSource } from '../separation/demucs';
-import type { WorkerMessage, WorkerRequest } from './messages';
+import type { MainToWorkerMessage, WorkerMessage, WorkerRequest } from './messages';
 import { assessNotes } from '../../shared/music-signal';
-import { decodeAudio, detectNotes, PipelineError, SAMPLE_RATE } from './pipeline';
+import { decodeAudio, decodeStereoPlanar, detectNotes, PipelineError, SAMPLE_RATE } from './pipeline';
 
 const post = (message: WorkerMessage) => process.parentPort.postMessage(message);
 
@@ -75,6 +75,7 @@ process.parentPort.on('message', async ({ data: message }: { data: MainToWorkerM
       );
     }
     post({ type: 'result', notes, durationSeconds, ...(metronome ? { metronome } : {}) });
+    process.exit(0);
   } catch (error) {
     if (controller.signal.aborted) {
       post({ type: 'error', code: 'cancelled', message: 'Transcription cancelled.' });

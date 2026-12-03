@@ -11,6 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { formatDuration } from '@/lib/format';
 import type { NoteLocation } from '@/lib/music/edit';
 import { createMediaHandler, mediaTimeToScore } from '@/lib/playAlong';
+import { isOverlayOpen } from '@/lib/overlay';
 
 export interface ScoreViewHandle {
   print: () => void;
@@ -652,7 +653,7 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
       ) {
         return;
       }
-      if (document.querySelector('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]')) return;
+      if (isOverlayOpen()) return;
       e.preventDefault();
       apiRef.current?.playPause();
     };
