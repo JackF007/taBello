@@ -33,6 +33,15 @@ extraResources:
   # Sample recordings (public-domain pieces, see shared/samples.ts).
   - from: resources/samples
     to: samples
+# Electron fuses, flipped in the packaged binary: the installed TaBello cannot be started as a plain
+# Node.js (ELECTRON_RUN_AS_NODE, NODE_OPTIONS, --inspect) and loads its code only from app.asar.
+# Transcription runs in a utilityProcess and FFmpeg is spawned directly, so neither needs Node mode.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
 asarUnpack:
   # Executables and native files must live outside app.asar.
   - "**/node_modules/ffmpeg-static/**"
