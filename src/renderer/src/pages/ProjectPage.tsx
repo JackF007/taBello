@@ -602,7 +602,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     ) {
       return;
     }
-    if (document.querySelector('[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"]')) return;
+    if (document.querySelector('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]')) return;
     const lower = e.key.toLowerCase();
     if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();

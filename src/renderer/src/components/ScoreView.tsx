@@ -541,6 +541,10 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
           return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
         }) ?? null;
       pressRef.current = { x: e.clientX, y: e.clientY, location, on, head, beat, barWidth: barWidth || 1, system, svg };
+      // Release focus from any previously clicked button/dropdown trigger so arrow keys & Space act on the score.
+      if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+        document.activeElement.blur();
+      }
       noteClickRef.current?.(location);
     };
     const onMove = (e: PointerEvent) => {
@@ -648,7 +652,7 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
       ) {
         return;
       }
-      if (document.querySelector('[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"]')) return;
+      if (document.querySelector('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]')) return;
       e.preventDefault();
       apiRef.current?.playPause();
     };
