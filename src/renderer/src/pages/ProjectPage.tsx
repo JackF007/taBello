@@ -44,6 +44,7 @@ import { partNotes } from '@/lib/music/parts';
 import { toGuitarPro } from '@/lib/music/guitarPro';
 import { clickBarPhase, clickGrid, detectTempoChanges } from '@/lib/music/tempo';
 import { alphaTexPitch, detectKey, detectMeter, estimateTempo, makeKey } from '@/lib/music/theory';
+import { isOverlayOpen } from '@/lib/overlay';
 import { MAX_TRANSPOSE, projectMediaUrl, type PartId, type ExportFormat, type HandVision, type NoteEvent, type Project, type ProjectSettings } from '../../../shared/ipc';
 import { getTuning, INSTRUMENTS, MAX_CAPO, samePart, type InstrumentId } from '../../../shared/instruments';
 import { METERS, type MeterId } from '../../../shared/meters';
@@ -602,7 +603,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     ) {
       return;
     }
-    if (document.querySelector('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]')) return;
+    if (isOverlayOpen()) return;
     const lower = e.key.toLowerCase();
     if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
