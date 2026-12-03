@@ -35,3 +35,30 @@ benchmark/results
 # Runtime assets copied from node_modules at build time
 src/renderer/public/vision/wasm
 src/renderer/public/assets
+
+# Maintainer's own notes, kept only on the maintainer's computer
+docs/RELEASING.md
+private/
+
+# AI assistant instructions and settings: local, not part of the project
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.claude/
+.cursor/
+.cursorrules
+.github/copilot-instructions.md
+
+# Recordings to try at the top of the checkout: often someone else's work, never committed
+/*.mp3
+/*.wav
+/*.flac
+/*.m4a
+/*.ogg
+/*.mp4
+/*.mov
+/*.mkv
+/*.webm
+
+# Test coverage
+coverage
