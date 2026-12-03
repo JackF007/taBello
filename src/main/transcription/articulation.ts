@@ -74,7 +74,7 @@ export function packContour(row: number[]): Uint8Array {
  * contour is too weak). The pitch is followed continuously from the note's own bin, at most 2 bins
  * (⅔ semitone) per frame, so it cannot jump to another note of a chord; bends are slower than that.
  */
-export function pitchDeviation(contours: Uint8Array[], note: FrameNote): (number | null)[] {
+export function pitchDeviation(contours: Uint8Array[], note: FrameNote, fine = false): (number | null)[] {
   const center = BINS_PER_SEMITONE * (note.pitchMidi - 21);
   const out: (number | null)[] = [];
   let bin: number | null = null;
@@ -101,7 +101,12 @@ export function pitchDeviation(contours: Uint8Array[], note: FrameNote): (number
     }
     if (best >= MIN_CONTOUR) {
       bin = bestBin;
-      out.push((bin - center) / BINS_PER_SEMITONE);
+      // Between bins: the peak of a parabola through the strongest bin and its neighbours. The bins
+      // are a third of a semitone apart, coarser than a gentle vibrato.
+      const [left, right] = [row[bin - 1] ?? 0, row[bin + 1] ?? 0];
+      const curve = left - 2 * row[bin] + right;
+      const offset = fine && curve < 0 ? Math.max(-0.5, Math.min(0.5, (left - right) / (2 * curve))) : 0;
+      out.push((bin + offset - center) / BINS_PER_SEMITONE);
     } else {
       out.push(null);
     }
@@ -143,6 +148,55 @@ const median = (values: number[]) => {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 };
 const round = (value: number, step: number) => Math.round(value / step) * step;
+
+/** Slowest and fastest vibrato, in cycles per second (a slow, wide blues vibrato to a fast, nervous one). */
+const VIBRATO_RATE = [3.5, 9] as const;
+/** Smallest vibrato, in semitones either side of the note (peak). */
+const VIBRATO_DEPTH = 0.1;
+/** A vibrato lasts this many cycles at least. */
+const VIBRATO_CYCLES = 2;
+/** How even the half-cycles must be (standard deviation over mean): a vibrato is regular. */
+const VIBRATO_EVENNESS = 0.45;
+
+/**
+ * Finds a vibrato in a note's pitch (semitones from the note, frame by frame): the pitch around its
+ * slow course (a bend, a drift) wobbling regularly, fast enough and wide enough, for a few cycles.
+ * Measured only where it wobbles, so an attack held still first does not hide it.
+ */
+export function measureVibrato(deviation: number[]): { rate: number; depth: number; cycles: number; evenness: number } | null {
+  if (deviation.length < 12) return null;
+  // The slow course: a running median over about a quarter of a second.
+  const half = Math.round(FRAMES_PER_SECOND * 0.12);
+  const wobble = deviation.map((v, k) => v - median(deviation.slice(Math.max(0, k - half), k + half + 1)));
+  // Where it crosses the course, ignoring the jitter close to it.
+  const crossings: number[] = [];
+  let side = 0;
+  wobble.forEach((v, k) => {
+    if (Math.abs(v) < 0.02) return;
+    const s = Math.sign(v);
+    if (side !== 0 && s !== side) crossings.push(k);
+    side = s;
+  });
+  if (crossings.length < 2) return null;
+  const halves = crossings.slice(1).map((k, i) => k - crossings[i]);
+  const mean = halves.reduce((a, b) => a + b, 0) / Math.max(halves.length, 1);
+  const spread = Math.sqrt(halves.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(halves.length, 1));
+  const span = wobble.slice(crossings[0], crossings[crossings.length - 1] + 1);
+  const depth = Math.SQRT2 * Math.sqrt(span.reduce((a, v) => a + v * v, 0) / span.length);
+  const measured = {
+    rate: FRAMES_PER_SECOND / (2 * mean),
+    depth,
+    cycles: halves.length / 2,
+    evenness: spread / mean,
+  };
+  const vibrato =
+    measured.cycles >= VIBRATO_CYCLES &&
+    measured.rate >= VIBRATO_RATE[0] &&
+    measured.rate <= VIBRATO_RATE[1] &&
+    measured.depth >= VIBRATO_DEPTH &&
+    measured.evenness <= VIBRATO_EVENNESS;
+  return vibrato ? measured : null;
+}
 
 export function analyzeArticulation(note: FrameNote, startSeconds: number, context: ArticulationContext): Articulation {
   const { onsets, contours, transients } = context;
@@ -193,23 +247,10 @@ export function analyzeArticulation(note: FrameNote, startSeconds: number, conte
     if (Math.abs(out) >= MIN_GLIDE) result.slideOut = Number(out.toFixed(1));
   }
 
-  // Vibrato: a regular wobble of at least ±0.15 semitone at 4–9 Hz over 300 ms or more.
-  const seconds = (valid[valid.length - 1].i - valid[0].i + 1) / FRAMES_PER_SECOND;
-  if (seconds >= 0.3 && result.bend === undefined) {
-    const window = 9;
-    const wobble = dev.map((v, k) => v - median(dev.slice(Math.max(0, k - window), k + window + 1)));
-    let crossings = 0;
-    let lastSign = 0;
-    for (const v of wobble) {
-      const s = Math.sign(v);
-      if (s === 0) continue;
-      if (lastSign !== 0 && s !== lastSign) crossings++;
-      lastSign = s;
-    }
-    const rms = Math.sqrt(wobble.reduce((s, v) => s + v * v, 0) / wobble.length);
-    const rate = crossings / 2 / seconds;
-    if (rms >= 0.15 && rate >= 4 && rate <= 9) result.vibrato = true;
-  }
+  // Vibrato, also on a bent note held at its height: measured on the finer pitch.
+  const fine = pitchDeviation(contours, note, true).filter((v): v is number => v !== null);
+  const vibrato = measureVibrato(fine);
+  if (vibrato) result.vibrato = true;
   return result;
 }
 
