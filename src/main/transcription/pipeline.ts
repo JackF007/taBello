@@ -276,11 +276,6 @@ export function mergeRetriggeredNotes(notes: NoteEvent[], repicks: Set<NoteEvent
       previous.duration = Number((newEnd - previous.start).toFixed(4));
       if (note.slideOut !== undefined) previous.slideOut = note.slideOut;
       if (note.vibrato) previous.vibrato = true;
-      if (note.bend !== undefined && previous.bend === undefined) {
-        previous.bend = note.bend;
-        if (note.bendAt !== undefined) previous.bendAt = Number((note.start - previous.start + note.bendAt).toFixed(3));
-        if (note.release) previous.release = true;
-      }
       continue;
     }
     const copy = { ...note };

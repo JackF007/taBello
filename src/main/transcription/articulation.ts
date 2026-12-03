@@ -235,7 +235,7 @@ export function mergeBends(notes: NoteEvent[]): NoteEvent[] {
         n !== note &&
         follows(n, note) &&
         n.pitch - note.pitch >= 1 &&
-        n.pitch - note.pitch <= 3 &&
+        n.pitch - note.pitch <= 2 &&
         weakAfter(n, note) &&
         ((note.slideOut ?? 0) >= n.pitch - note.pitch - 0.5 || (n.slideIn ?? 0) <= -(n.pitch - note.pitch) + 0.5),
     );
@@ -289,12 +289,12 @@ const UNDER_SECONDS = 0.1;
 export function hammersFromBends(notes: NoteEvent[]): NoteEvent[] {
   const result: NoteEvent[] = [];
   for (const note of notes) {
-    // Split in fingerstyle/chordal contexts (a lower bass/chord note or 2+ chord tones ringing),
-    // while preserving blues/rock oblique bends where a single higher stationary string rings.
-    const ringing = notes.filter(
-      (o) => o !== note && o.pitch !== note.pitch && o.start <= note.start + 0.05 && o.start + o.duration >= note.start + UNDER_SECONDS,
+    // Exclude a stationary string at the bend's target pitch (classic blues/rock unison bend)
+    // while still splitting fingerstyle and ukulele chordal rises into hammer-ons.
+    const targetPitch = note.bend ? note.pitch + Math.round(note.bend) : null;
+    const accompanied = notes.some(
+      (o) => o !== note && o.pitch !== note.pitch && o.pitch !== targetPitch && o.start <= note.start + 0.05 && o.start + o.duration >= note.start + UNDER_SECONDS,
     );
-    const accompanied = ringing.some((o) => o.pitch < note.pitch) || ringing.length >= 2;
     if (!note.bend || note.bend < 1.5 || note.release || !accompanied || note.duration < 0.12) {
       result.push(note);
       continue;
