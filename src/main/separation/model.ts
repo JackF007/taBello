@@ -2,9 +2,9 @@
 // weights for personal and research use only, which a GPL program cannot pass on. Users download
 // it once, on demand, from the npm registry (inside the demucs-js package), or import the file.
 // Either way its SHA-256 is checked before use.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -17,6 +17,9 @@ export const MODEL_SOURCE = {
   bytes: 174_263_526,
   downloadBytes: 98_176_342,
 };
+
+const MAX_TAR_OVERHEAD = 64 * 1024 * 1024;
+const MAX_DOWNLOAD_OVERHEAD = 8 * 1024 * 1024;
 
 export const MODEL_FILE = 'htdemucs.onnx';
 
@@ -37,13 +40,28 @@ export async function isModelInstalled(dir: string, bytes = MODEL_SOURCE.bytes):
   }
 }
 
+/** Removes any stale temporary `.part` files left behind after a crash or abrupt quit. */
+export async function cleanStalePartFiles(dir: string): Promise<void> {
+  try {
+    const entries = await readdir(dir);
+    await Promise.all(entries.filter((e) => e.endsWith('.part')).map((e) => rm(path.join(dir, e), { force: true })));
+  } catch {
+    // Folder may not exist yet.
+  }
+}
+
 /** Streams the one file named `entry` out of a tar stream (ustar; npm tarballs use short names). */
-async function* extractTarEntry(tar: AsyncIterable<Buffer>, entry: string): AsyncGenerator<Buffer> {
+async function* extractTarEntry(tar: AsyncIterable<Buffer>, entry: string, maxTarBytes: number): AsyncGenerator<Buffer> {
   let buffer = Buffer.alloc(0);
   let remaining = 0; // bytes of the current entry still to read
   let padding = 0; // zero bytes after it, up to the next 512-byte block
   let wanted = false;
+  let seen = 0;
   for await (const chunk of tar) {
+    seen += chunk.length;
+    if (seen > maxTarBytes) {
+      throw new ModelError('invalid', 'The downloaded archive is larger than expected.');
+    }
     buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
     for (;;) {
       if (remaining > 0) {
@@ -69,7 +87,12 @@ async function* extractTarEntry(tar: AsyncIterable<Buffer>, entry: string): Asyn
       const field = (start: number, length: number) => header.subarray(start, start + length).toString('utf8').replace(/\0.*$/s, '');
       const prefix = field(345, 155);
       const name = (prefix ? `${prefix}/` : '') + field(0, 100);
-      const size = parseInt(field(124, 12).trim() || '0', 8);
+      const rawSize = field(124, 12).trim() || '0';
+      if (!/^[0-7]+$/.test(rawSize)) throw new ModelError('invalid', 'The downloaded archive is corrupt.');
+      const size = parseInt(rawSize, 8);
+      if (!Number.isSafeInteger(size) || size < 0 || size > maxTarBytes) {
+        throw new ModelError('invalid', 'The downloaded archive has an invalid entry size.');
+      }
       remaining = size;
       padding = (512 - (size % 512)) % 512;
       wanted = name === entry && (field(156, 1) === '0' || field(156, 1) === '');
@@ -86,15 +109,18 @@ export interface ExpectedFile {
 
 /** Writes chunks to `file` while hashing them; checks the size and SHA-256, then renames into place. */
 async function writeVerified(chunks: AsyncIterable<Buffer>, file: string, expected: ExpectedFile): Promise<void> {
-  const temp = `${file}.${process.pid}.part`;
+  const temp = `${file}.${randomUUID()}.part`;
   const hash = createHash('sha256');
   let bytes = 0;
   try {
     await pipeline(
       async function* () {
         for await (const chunk of chunks) {
-          hash.update(chunk);
           bytes += chunk.length;
+          if (bytes > expected.bytes) {
+            throw new ModelError('invalid', 'This is not the expected Demucs model (htdemucs.onnx from demucs-js 1.0.0).');
+          }
+          hash.update(chunk);
           yield chunk;
         }
       },
@@ -122,39 +148,59 @@ export interface DownloadOptions {
 
 export async function downloadModel(options: DownloadOptions): Promise<void> {
   await mkdir(options.dir, { recursive: true });
+  const targetUrl = options.url ?? MODEL_SOURCE.url;
   let response: Response;
   try {
-    response = await (options.fetch ?? fetch)(options.url ?? MODEL_SOURCE.url, { signal: options.signal });
+    response = await (options.fetch ?? fetch)(targetUrl, { signal: options.signal });
   } catch (error) {
     if (options.signal?.aborted) throw new ModelError('cancelled', 'Download cancelled.');
     throw new ModelError('failed', `Could not download the model: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (!response.ok || !response.body) throw new ModelError('failed', `Could not download the model (HTTP ${response.status}).`);
+  if (targetUrl.startsWith('https://') && response.url && !response.url.startsWith('https://')) {
+    throw new ModelError('failed', 'Refused insecure redirect while downloading the model.');
+  }
+  const expected = options.expected ?? MODEL_SOURCE;
+  const maxCompressedBytes = Math.max(MODEL_SOURCE.downloadBytes, expected.bytes) + MAX_DOWNLOAD_OVERHEAD;
+  const maxTarBytes = expected.bytes + MAX_TAR_OVERHEAD;
   const total = Number(response.headers.get('content-length')) || MODEL_SOURCE.downloadBytes;
   let received = 0;
   const body = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream<Uint8Array>);
+  const gunzip = createGunzip();
   body.on('data', (chunk: Buffer) => {
     received += chunk.length;
+    if (received > maxCompressedBytes) {
+      const err = new ModelError('invalid', 'The model download is larger than expected.');
+      body.destroy(err);
+      gunzip.destroy(err);
+      return;
+    }
     options.onProgress?.(Math.min(1, received / total));
   });
   try {
-    const tar = body.pipe(createGunzip());
+    const tar = body.pipe(gunzip);
     // pipe() does not forward errors (such as an abort) downstream.
-    body.on('error', (error) => tar.destroy(error));
-    const expected = options.expected ?? MODEL_SOURCE;
-    await writeVerified(extractTarEntry(tar, expected.entry), path.join(options.dir, MODEL_FILE), expected);
+    body.on('error', (error) => gunzip.destroy(error));
+    // Prevent unhandled stream errors when extractTarEntry returns early after reading the wanted entry.
+    gunzip.on('error', () => undefined);
+    await writeVerified(extractTarEntry(tar, expected.entry, maxTarBytes), path.join(options.dir, MODEL_FILE), expected);
   } catch (error) {
     if (options.signal?.aborted) throw new ModelError('cancelled', 'Download cancelled.');
     if (error instanceof ModelError) throw error;
     throw new ModelError('failed', `The download failed: ${error instanceof Error ? error.message : String(error)}`);
   } finally {
     body.destroy();
+    gunzip.destroy();
   }
   options.onProgress?.(1);
 }
 
 /** Installs a model file the user already has (e.g. downloaded on another computer). */
 export async function importModel(dir: string, source: string, expected: ExpectedFile = MODEL_SOURCE): Promise<void> {
+  const info = await stat(source);
+  if (!info.isFile() || info.size !== expected.bytes) {
+    throw new ModelError('invalid', 'This is not the expected Demucs model (htdemucs.onnx from demucs-js 1.0.0).');
+  }
   await mkdir(dir, { recursive: true });
   await writeVerified(createReadStream(source), path.join(dir, MODEL_FILE), expected);
 }

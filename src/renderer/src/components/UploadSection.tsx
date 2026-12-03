@@ -7,6 +7,8 @@ import { MEDIA_EXTENSIONS } from '../../../shared/ipc';
 interface UploadSectionProps {
   onFileSelected: (file: File) => void;
   disabled?: boolean;
+  /** Maximum supported duration in minutes (15 normally, 10 with Isolate). */
+  maxMinutes?: number;
 }
 
 const ACCEPT = ['audio/*', 'video/*', ...MEDIA_EXTENSIONS.map((ext) => `.${ext}`)].join(',');
@@ -17,8 +19,9 @@ function isMediaFile(file: File): boolean {
 }
 
 /** Drop zone + file picker. Files stay on disk: only their path is handed to the main process. */
-const UploadSection = ({ onFileSelected, disabled = false }: UploadSectionProps) => {
+const UploadSection = ({ onFileSelected, disabled = false, maxMinutes = 15 }: UploadSectionProps) => {
   const [isDragging, setIsDragging] = useState(false);
+  const dragDepthRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
 
@@ -35,19 +38,30 @@ const UploadSection = ({ onFileSelected, disabled = false }: UploadSectionProps)
     onFileSelected(file);
   };
 
-  const handleDrag = (e: React.DragEvent<HTMLDivElement>, dragging: boolean) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!disabled) setIsDragging(dragging);
-  };
-
   return (
     <div
-      onDragEnter={(e) => handleDrag(e, true)}
-      onDragOver={(e) => handleDrag(e, true)}
-      onDragLeave={(e) => handleDrag(e, false)}
+      onDragEnter={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepthRef.current += 1;
+        if (!disabled) setIsDragging(true);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!disabled && !isDragging) setIsDragging(true);
+      }}
+      onDragLeave={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setIsDragging(false);
+      }}
       onDrop={(e) => {
-        handleDrag(e, false);
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepthRef.current = 0;
+        setIsDragging(false);
         processFile(e.dataTransfer.files[0]);
       }}
       data-active={isDragging}
@@ -70,8 +84,8 @@ const UploadSection = ({ onFileSelected, disabled = false }: UploadSectionProps)
       <span className={`mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-secondary transition-transform duration-300 ${isDragging ? 'scale-110 -translate-y-1' : ''}`}>
         <Upload className="h-7 w-7 text-gh-orange" />
       </span>
-      <h3 className="text-lg font-semibold">{isDragging ? 'Drop it like it’s hot' : 'Drop an audio or video file here'}</h3>
-      <p className="mt-1 text-sm text-muted-foreground">MP3, WAV, FLAC, M4A, MP4, MOV, MKV… up to 15 minutes</p>
+      <h3 className="text-lg font-semibold">{isDragging ? 'Drop to transcribe' : 'Drop an audio or video file here'}</h3>
+      <p className="mt-1 text-sm text-muted-foreground">MP3, WAV, FLAC, M4A, MP4, MOV, MKV… up to {maxMinutes} minutes</p>
       <Button className="btn-fire mt-6 h-11 rounded-full px-8 text-base" onClick={() => fileInputRef.current?.click()} disabled={disabled}>
         Choose file
       </Button>

@@ -5,6 +5,7 @@ export interface NeckRequest {
   id: number;
   width: number;
   height: number;
+  stringCount: number;
   rgba: Uint8ClampedArray;
 }
 
@@ -14,7 +15,7 @@ export interface NeckResponse {
 }
 
 self.onmessage = (event: MessageEvent<NeckRequest>) => {
-  const { id, width, height, rgba } = event.data;
-  const response: NeckResponse = { id, neck: findNeck(grayFromRgba(rgba, width, height)) };
+  const { id, width, height, stringCount, rgba } = event.data;
+  const response: NeckResponse = { id, neck: findNeck(grayFromRgba(rgba, width, height), stringCount) };
   self.postMessage(response);
 };

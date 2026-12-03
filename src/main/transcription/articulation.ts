@@ -174,14 +174,15 @@ export function analyzeArticulation(note: FrameNote, startSeconds: number, conte
 
   // A quick glide at the start is a slide into the note; a slower rise is a bend.
   const peak = Math.max(...dev);
-  const rise = peak - head;
-  const reached = dev.findIndex((v) => v >= head + rise * 0.75);
+  const baseline = Math.max(0, head);
+  const rise = peak - baseline;
+  const reached = dev.findIndex((v) => v >= baseline + rise * 0.75);
   const sustained = dev.filter((v) => v >= peak - 0.25).length >= 3;
   // A bend takes time: a note too short to hold one is a glide of the pitch track.
   if (rise >= 0.75 && sustained && valid[reached].i > 5 && raw.length / FRAMES_PER_SECOND >= MIN_BEND_SECONDS) {
     result.bend = Math.min(3, round(rise, 0.5));
     result.bendAt = Number((valid[reached].i / FRAMES_PER_SECOND).toFixed(3));
-    if (tail <= head + rise * 0.4 && reached < dev.length - 3) result.release = true;
+    if (tail <= baseline + rise * 0.4 && reached < dev.length - 3) result.release = true;
   } else {
     // A glide into the note, inside it or just before it.
     const into = Math.abs(head - body) >= 0.75 ? head - body : followRidge(contours, note, -1, head) - body;
@@ -193,11 +194,18 @@ export function analyzeArticulation(note: FrameNote, startSeconds: number, conte
   }
 
   // Vibrato: a regular wobble of at least ±0.15 semitone at 4–9 Hz over 300 ms or more.
-  const seconds = dev.length / FRAMES_PER_SECOND;
+  const seconds = (valid[valid.length - 1].i - valid[0].i + 1) / FRAMES_PER_SECOND;
   if (seconds >= 0.3 && result.bend === undefined) {
     const window = 9;
     const wobble = dev.map((v, k) => v - median(dev.slice(Math.max(0, k - window), k + window + 1)));
-    const crossings = wobble.slice(1).filter((v, k) => Math.sign(v) !== Math.sign(wobble[k]) && v !== 0).length;
+    let crossings = 0;
+    let lastSign = 0;
+    for (const v of wobble) {
+      const s = Math.sign(v);
+      if (s === 0) continue;
+      if (lastSign !== 0 && s !== lastSign) crossings++;
+      lastSign = s;
+    }
     const rms = Math.sqrt(wobble.reduce((s, v) => s + v * v, 0) / wobble.length);
     const rate = crossings / 2 / seconds;
     if (rms >= 0.15 && rate >= 4 && rate <= 9) result.vibrato = true;
@@ -227,7 +235,7 @@ export function mergeBends(notes: NoteEvent[]): NoteEvent[] {
         n !== note &&
         follows(n, note) &&
         n.pitch - note.pitch >= 1 &&
-        n.pitch - note.pitch <= 2 &&
+        n.pitch - note.pitch <= 3 &&
         weakAfter(n, note) &&
         ((note.slideOut ?? 0) >= n.pitch - note.pitch - 0.5 || (n.slideIn ?? 0) <= -(n.pitch - note.pitch) + 0.5),
     );
@@ -281,10 +289,12 @@ const UNDER_SECONDS = 0.1;
 export function hammersFromBends(notes: NoteEvent[]): NoteEvent[] {
   const result: NoteEvent[] = [];
   for (const note of notes) {
+    // Only split in fingerstyle contexts where a clearly lower bass note rings underneath
+    // (preserving blues/rock oblique bends where a higher or nearby string rings).
     const accompanied = notes.some(
-      (o) => o !== note && o.pitch !== note.pitch && o.start <= note.start + 0.05 && o.start + o.duration >= note.start + UNDER_SECONDS,
+      (o) => o !== note && o.pitch <= note.pitch - 5 && o.start <= note.start + 0.05 && o.start + o.duration >= note.start + UNDER_SECONDS,
     );
-    if (!note.bend || note.bend < 1.5 || note.release || !accompanied) {
+    if (!note.bend || note.bend < 1.5 || note.release || !accompanied || note.duration < 0.12) {
       result.push(note);
       continue;
     }

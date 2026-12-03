@@ -45,9 +45,12 @@ export function noteScores(referenceCount: number, estimateCount: number, matchC
  */
 export function stringAccuracy(reference: ReferenceNote[], arrangement: Arrangement, matches: [number, number][]): number {
   const placedBySource = new Map<number, PlacedNote>();
-  for (const beat of arrangement.bars.flat()) {
-    for (const note of beat.notes) {
-      if (!note.tied) for (const source of note.sources) placedBySource.set(source, note);
+  const voices = arrangement.bass ? [arrangement.bars, arrangement.bass] : [arrangement.bars];
+  for (const bars of voices) {
+    for (const beat of bars.flat()) {
+      for (const note of beat.notes) {
+        if (!note.tied) for (const source of note.sources) placedBySource.set(source, note);
+      }
     }
   }
   const placed = matches.filter(([, e]) => placedBySource.has(e));

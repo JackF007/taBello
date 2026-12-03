@@ -1,14 +1,20 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react';
 import { AlphaTabApi, LayoutMode, LogLevel, model, NotationElement, PlayerMode, ScrollMode, synth } from '@coderline/alphatab';
-import { AudioLines, Guitar, Hourglass, Loader2, Pause, Play, Repeat, Square, Timer, X } from 'lucide-react';
+import { AudioLines, Guitar, Hourglass, Loader2, Pause, Play, Repeat, Square, Timer, X, ZoomIn } from 'lucide-react';
 import Equalizer from '@/components/Equalizer';
 import Fretboard, { type FretboardNote } from '@/components/Fretboard';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Toggle } from '@/components/ui/toggle';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { formatDuration } from '@/lib/format';
 import type { NoteLocation } from '@/lib/music/edit';
 import { createMediaHandler, mediaTimeToScore } from '@/lib/playAlong';
+
+export interface ScoreViewHandle {
+  print: () => void;
+}
 
 interface ScoreViewProps {
   /** alphaTex source of the score to render. */
@@ -85,7 +91,13 @@ function ledgerLines(staff: number[], y: number): number[] {
 /** How far from a note head a press still takes the note. */
 const HIT_SLOP = 6;
 
-const SPEEDS = ['0.5', '0.6', '0.75', '0.9', '1'];
+const SPEEDS = ['0.25', '0.4', '0.5', '0.6', '0.7', '0.75', '0.8', '0.9', '1', '1.1', '1.25'];
+const ZOOMS = [
+  { value: '0.8', label: '80%' },
+  { value: '0.9', label: '90%' },
+  { value: '1', label: '100%' },
+  { value: '1.15', label: '115%' },
+];
 /** The lens: its radius in pixels, and how much it magnifies. */
 const LENS_RADIUS = 70;
 const LENS_ZOOM = 2.2;
@@ -127,12 +139,15 @@ interface Box {
  * Renders notation and tablature with alphaTab and plays it back, either with the bundled soundfont
  * or by following the original recording (cursor in sync, same speed and loop controls).
  */
-const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected = null, onNoteDrag, dragLabel, previewKey, editKey, neck, controls, toolbar }: ScoreViewProps) => {
+const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
+  ({ tex, media = null, mediaOffset = 0, onNoteClick, selected = null, onNoteDrag, dragLabel, previewKey, editKey, neck, controls, toolbar }, ref) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickyRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const lensCloneRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef<AlphaTabApi | null>(null);
   const [source, setSource] = useState<Source>('synth');
+  const isOriginal = source === 'original' && media !== null;
   const [isRendering, setIsRendering] = useState(true);
   const [isPlayerReady, setIsPlayerReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -146,6 +161,8 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
   const [loop, setLoop] = useState(false);
   const [hasRange, setHasRange] = useState(false);
   const [speed, setSpeed] = useState('1');
+  const [zoom, setZoom] = useState(String(SCALE));
+  const [position, setPosition] = useState({ currentMs: 0, endMs: 0, currentBar: 1, totalBars: 1 });
   const [error, setError] = useState<string | null>(null);
   const [highlights, setHighlights] = useState<Box[]>([]);
   /** The selected note's moment, as a band across the staves (where a dragged note leaves from). */
@@ -155,10 +172,39 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
   /** Where a dragged note would land, drawn over the score, and its moment when moved in time. */
   const [ghost, setGhost] = useState<Box | null>(null);
   /** The score's drawing under a dragged note, shown magnified around it. */
-  const [lens, setLens] = useState<(Box & { html: string; font: string; on: 'staff' | 'tab'; staff: number[] }) | null>(null);
+  const [lens, setLens] = useState<(Box & { svg: SVGSVGElement | null; font: string; on: 'staff' | 'tab'; staff: number[] }) | null>(null);
   const lensRef = useRef<typeof lens>(null);
   const [target, setTarget] = useState<Box | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useImperativeHandle(ref, () => ({
+    print: () => apiRef.current?.print(),
+  }));
+
+  // Reset source back to synth when original media becomes unavailable (e.g. while transposed).
+  useEffect(() => {
+    if (!media && source === 'original') {
+      setSource('synth');
+      setNotice('Original audio is unavailable while transposed; playing the transcription instead.');
+    }
+  }, [media, source]);
+
+  // Safely clone the score SVG node into the magnifier lens (no innerHTML / dangerouslySetInnerHTML).
+  useEffect(() => {
+    const host = lensCloneRef.current;
+    if (!host) return;
+    host.replaceChildren();
+    if (!lens?.svg) return;
+    const cloned = lens.svg.cloneNode(true) as SVGSVGElement;
+    cloned.style.filter = 'brightness(2.2) saturate(0.6)';
+    if (lens.font) {
+      for (const el of cloned.querySelectorAll<SVGElement>('.at')) {
+        el.style.fontFamily = lens.font;
+        el.style.lineHeight = '1';
+      }
+    }
+    host.appendChild(cloned);
+  }, [lens]);
 
   // Latest values for alphaTab callbacks, which are registered once per player.
   const texRef = useRef(tex);
@@ -191,8 +237,8 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
   const neckRef = useRef(neck);
   neckRef.current = neck;
   selectedRef.current = selected;
-  const settingsRef = useRef({ metronome, countIn, loop, speed });
-  settingsRef.current = { metronome, countIn, loop, speed };
+  const settingsRef = useRef({ metronome, countIn, loop, speed, zoom });
+  settingsRef.current = { metronome, countIn, loop, speed, zoom };
 
   const updateHighlight = useCallback(() => {
     const api = apiRef.current;
@@ -226,7 +272,8 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
     if (!line || !container || line.index === lastLineRef.current) return;
     lastLineRef.current = line.index;
     const top = container.getBoundingClientRect().top + line.realBounds.y;
-    const covered = 57 + (stickyRef.current?.offsetHeight ?? 0);
+    const headerHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-h')) || 57;
+    const covered = headerHeight + (stickyRef.current?.offsetHeight ?? 0);
     if (top >= covered && top + line.realBounds.h <= window.innerHeight) return;
     window.scrollTo({ top: window.scrollY + top - covered - SCROLL_CONTEXT, behavior: 'smooth' });
   }, []);
@@ -257,13 +304,13 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
       notation: { elements: new Map([[NotationElement.EffectDynamics, false]]) },
       display: {
         layoutMode: LayoutMode.Page,
-        scale: SCALE,
+        scale: Number(settingsRef.current.zoom) || SCALE,
         resources: {
           mainGlyphColor: '#eeeef8',
           secondaryGlyphColor: '#a3a3c2',
           scoreInfoColor: '#eeeef8',
-          staffLineColor: '#3d3b63',
-          barSeparatorColor: '#5d5a8f',
+          staffLineColor: '#58558a',
+          barSeparatorColor: '#7c78b8',
           barNumberColor: '#ff8a1f',
           elementFonts: new Map([[NotationElement.ScoreTitle, '28px "Russo One", sans-serif']]),
         },
@@ -282,11 +329,21 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
         enableUserInteraction: true,
       },
     });
-    api.scoreLoaded.on(colorTabByString);
+    api.scoreLoaded.on((score) => {
+      colorTabByString(score);
+      setPosition((p) => ({ ...p, totalBars: Math.max(1, score.masterBars.length) }));
+    });
     api.renderStarted.on(() => setIsRendering(true));
     api.renderFinished.on(() => setIsRendering(false));
     // Note positions are known only once the whole score is laid out.
     api.postRenderFinished.on(updateHighlight);
+    api.playerPositionChanged.on((e) => {
+      setPosition((prev) =>
+        Math.abs(prev.currentMs - e.currentTime) < 120 && prev.endMs === e.endTime
+          ? prev
+          : { ...prev, currentMs: e.currentTime, endMs: e.endTime },
+      );
+    });
     api.playerReady.on(() => {
       if (original) (api.player!.output as synth.IExternalMediaSynthOutput).handler = createMediaHandler(media, () => offsetRef.current);
       const { metronome: click, countIn: counting, loop: looping, speed: rate } = settingsRef.current;
@@ -301,15 +358,22 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
       }
     });
     api.playerStateChanged.on((e) => {
-      setIsPlaying(e.state === synth.PlayerState.Playing);
+      const nowPlaying = e.state === synth.PlayerState.Playing;
+      setIsPlaying(nowPlaying);
+      // Never play the native media element over synth playback.
+      if (nowPlaying && !original && media && !media.paused) media.pause();
       // The score follows the cursor once it plays: opened, it stays at its top (title, chord diagrams).
       // The page follows the line played (see followLine): alphaTab's own scrolling would measure
       // the whole page as its window.
-      if (e.state === synth.PlayerState.Playing) lastLineRef.current = -1;
+      if (nowPlaying) lastLineRef.current = -1;
     });
     // The notes under the cursor, for the neck: a picked note bright, a tied one still ringing.
     api.activeBeatsChanged.on(({ activeBeats }) => {
-      if (activeBeats[0] && api.playerState === synth.PlayerState.Playing) followLine(api, activeBeats[0]);
+      if (activeBeats[0]) {
+        const barNum = activeBeats[0].voice.bar.index + 1;
+        setPosition((prev) => (prev.currentBar === barNum ? prev : { ...prev, currentBar: barNum }));
+        if (api.playerState === synth.PlayerState.Playing) followLine(api, activeBeats[0]);
+      }
       const capo = neckRef.current?.capo ?? 0;
       setPlaying(
         activeBeats
@@ -360,6 +424,13 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
         media.pause();
         media.playbackRate = 1;
       });
+    } else if (media) {
+      // If the user hits Play on the native <video>/<audio> while in synth mode, pause synth to avoid overlapping audio.
+      const onNativePlay = () => {
+        if (api.playerState === synth.PlayerState.Playing) api.pause();
+      };
+      media.addEventListener('play', onNativePlay);
+      cleanups.push(() => media.removeEventListener('play', onNativePlay));
     }
     return () => {
       cleanups.forEach((cleanup) => cleanup());
@@ -384,7 +455,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
   // original recording cannot play one note).
   useEffect(() => {
     const api = apiRef.current;
-    if (!previewKey || !api || !selectedRef.current || source !== 'synth') return;
+    if (!previewKey || !api || !selectedRef.current || isOriginal) return;
     if (isPlayerReady) playSelected(api);
     else pendingPreviewRef.current = true;
     // Only a new key plays: not a change of selection or player.
@@ -393,7 +464,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
 
   // An edit is heard: the original recording cannot play it, so the transcription takes over.
   useEffect(() => {
-    if (!editKey || source !== 'original') return;
+    if (!editKey || !isOriginal) return;
     pendingPreviewRef.current = true;
     setSource('synth');
     setNotice('Playing the transcription now, so you hear your changes.');
@@ -446,7 +517,8 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
       const dy = e.clientY - press.y;
       if (!press.dragging && Math.hypot(dx, dy) < DRAG_THRESHOLD) return null;
       press.dragging = true;
-      const steps = -Math.round(dy / (press.on === 'staff' ? STAFF_STEP : TAB_LINE));
+      const scaleFactor = (Number(settingsRef.current.zoom) || SCALE) / SCALE;
+      const steps = -Math.round(dy / ((press.on === 'staff' ? STAFF_STEP : TAB_LINE) * scaleFactor));
       return { on: press.on, steps, bars: dx / press.barWidth };
     };
     const onDown = (e: PointerEvent) => {
@@ -484,7 +556,8 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
       const drag = measure(e);
       if (!drag) return;
       container.style.cursor = 'grabbing';
-      const lift = drag.steps * (press.on === 'staff' ? STAFF_STEP : TAB_LINE);
+      const scaleFactor = (Number(settingsRef.current.zoom) || SCALE) / SCALE;
+      const lift = drag.steps * (press.on === 'staff' ? STAFF_STEP : TAB_LINE) * scaleFactor;
       const x = press.head.x + (e.clientX - press.x);
       setGhost({ ...press.head, x, y: press.head.y - lift });
       if (!lensRef.current) {
@@ -503,7 +576,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
           .sort((a, b) => a - b)
           .filter((y, i, all) => i === 0 || y - all[i - 1] > 1);
         lensRef.current = {
-          html: press.svg?.outerHTML ?? '',
+          svg: press.svg,
           x: box.left - origin.left,
           y: box.top - origin.top,
           w: box.width,
@@ -517,10 +590,8 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
       setDragTip({ x: x + press.head.w / 2, y: press.head.y - lift + press.head.h / 2, text: dragRef.current.dragLabel?.(press.location, drag) ?? '' });
       setTarget(Math.abs(e.clientX - press.x) > press.head.w ? { x: x - 6, y: press.system.y - 6, w: press.head.w + 12, h: press.system.h + 12 } : null);
     };
-    const onUp = (e: PointerEvent) => {
-      const press = pressRef.current;
-      if (!press) return;
-      const drag = measure(e);
+    let releaseTimer = 0;
+    const resetDrag = () => {
       pressRef.current = null;
       setDragTip(null);
       setGhost(null);
@@ -529,29 +600,55 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
       setTarget(null);
       container.style.cursor = '';
       const api = apiRef.current;
+      window.clearTimeout(releaseTimer);
       // After alphaTab has seen the release, presses elsewhere are its own again.
-      window.setTimeout(() => {
-        if (api) api.settings.player.enableUserInteraction = true;
+      releaseTimer = window.setTimeout(() => {
+        if (api && apiRef.current === api) api.settings.player.enableUserInteraction = true;
       });
+      return api;
+    };
+    const onUp = (e: PointerEvent) => {
+      const press = pressRef.current;
+      if (!press) return;
+      const drag = measure(e);
+      const api = resetDrag();
       if (drag) dragRef.current.onNoteDrag?.(press.location, drag);
       // A click on a note also moves the cursor there (and the recording, when following it).
       else if (api) api.tickPosition = press.beat.absolutePlaybackStart;
+    };
+    const onAbortDrag = () => {
+      if (pressRef.current) resetDrag();
     };
     // Capture: the press is known before alphaTab handles it.
     container.addEventListener('pointerdown', onDown, true);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onAbortDrag);
+    window.addEventListener('blur', onAbortDrag);
     return () => {
+      window.clearTimeout(releaseTimer);
       container.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onAbortDrag);
+      window.removeEventListener('blur', onAbortDrag);
     };
   }, [editable]);
 
-  // Space bar plays and pauses, unless typing or using a control.
+  // Space bar plays and pauses whenever focus is not inside a text field, menu, or dialog.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.target !== document.body) return;
+      if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl &&
+        (['INPUT', 'TEXTAREA', 'SELECT'].includes(targetEl.tagName) ||
+          targetEl.isContentEditable ||
+          targetEl.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="button"]'))
+      ) {
+        return;
+      }
+      if (document.querySelector('[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"]')) return;
       e.preventDefault();
       apiRef.current?.playPause();
     };
@@ -587,18 +684,35 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
     if (apiRef.current) apiRef.current.playbackSpeed = Number(value);
   };
 
+  const changeZoom = (value: string) => {
+    setZoom(value);
+    const api = apiRef.current;
+    if (!api) return;
+    api.settings.display.scale = Number(value);
+    api.updateSettings();
+    api.render();
+  };
+
+  const seekRatio = (ratio: number) => {
+    const api = apiRef.current;
+    if (!api || position.endMs <= 0) return;
+    api.timePosition = Math.max(0, Math.min(position.endMs, ratio * position.endMs));
+  };
+
+  const progressPct = position.endMs > 0 ? Math.min(100, Math.max(0, (position.currentMs / position.endMs) * 100)) : 0;
+
   return (
     // Clipped, not hidden: the controls and the neck can then stay in sight while the page scrolls.
     <div className="panel overflow-clip">
       {/* The player's controls, the selected note and the neck stay in sight under the app's header,
           while the score scrolls with the page under them. */}
-      <div ref={stickyRef} className="sticky top-[57px] z-30 bg-card/95 backdrop-blur-md">
-      <div className="flex flex-wrap items-center gap-3 border-b px-4 py-3">
+      <div ref={stickyRef} className="sticky top-[var(--header-h,57px)] z-30 bg-card/95 backdrop-blur-md">
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
         <Button
           onClick={() => apiRef.current?.playPause()}
           disabled={!isPlayerReady}
           aria-label={isPlaying ? 'Pause' : 'Play'}
-          className="btn-fire h-11 rounded-full px-6"
+          className="btn-fire h-9 rounded-full px-5 text-sm"
         >
           {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
           <span className="ml-1">{isPlaying ? 'Pause' : 'Play'}</span>
@@ -606,7 +720,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
         <Button
           variant="outline"
           size="icon"
-          className="h-11 w-11 rounded-full"
+          className="h-9 w-9 rounded-full"
           onClick={() => {
             apiRef.current?.stop();
             setPlaying([]);
@@ -614,85 +728,118 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
           disabled={!isPlayerReady}
           aria-label="Stop"
         >
-          <Square className="h-4 w-4" />
+          <Square className="h-3.5 w-3.5" />
         </Button>
-        <Toggle
-          pressed={loop}
-          onPressedChange={toggleLoop}
-          aria-label="Loop"
-          title="Loop the selected bars (drag over the score to select), or the whole piece"
-          disabled={!isPlayerReady}
-          className="h-11 rounded-full px-4 data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
-        >
-          <Repeat className="h-4 w-4 mr-1" /> Loop
-        </Toggle>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span>
+              <Toggle
+                pressed={loop}
+                onPressedChange={toggleLoop}
+                aria-label="Loop"
+                disabled={!isPlayerReady}
+                className="h-9 rounded-full px-3 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
+              >
+                <Repeat className="h-3.5 w-3.5 mr-1" /> Loop
+              </Toggle>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>Loop the selected bars (drag across bars in the score), or the whole piece</TooltipContent>
+        </Tooltip>
         {hasRange && (
-          <Button variant="ghost" size="sm" className="rounded-full" onClick={clearRange}>
-            <X className="h-4 w-4 mr-1" /> Clear selection
+          <Button variant="ghost" size="sm" className="h-8 rounded-full px-2.5 text-xs text-gh-blue" onClick={clearRange}>
+            <X className="h-3.5 w-3.5 mr-1" /> Clear loop range
           </Button>
         )}
-        <Toggle
-          pressed={metronome && source === 'synth'}
-          onPressedChange={toggleMetronome}
-          aria-label="Metronome"
-          disabled={!isPlayerReady || source === 'original'}
-          className="h-11 rounded-full px-4 data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
-        >
-          <Timer className="h-4 w-4 mr-1" /> Metronome
-        </Toggle>
-        <Toggle
-          pressed={countIn && source === 'synth'}
-          onPressedChange={toggleCountIn}
-          aria-label="Count-in"
-          title="A bar of clicks before it starts playing, to come in on time"
-          disabled={!isPlayerReady || source === 'original'}
-          className="h-11 rounded-full px-4 data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
-        >
-          <Hourglass className="h-4 w-4 mr-1" /> Count-in
-        </Toggle>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span>
+              <Toggle
+                pressed={metronome && !isOriginal}
+                onPressedChange={toggleMetronome}
+                aria-label="Metronome"
+                disabled={!isPlayerReady || isOriginal}
+                className="h-9 rounded-full px-3 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
+              >
+                <Timer className="h-3.5 w-3.5 mr-1" /> Metronome
+              </Toggle>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>{isOriginal ? 'Metronome is available in Transcription playback mode' : 'Play a steady click on each beat'}</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span>
+              <Toggle
+                pressed={countIn && !isOriginal}
+                onPressedChange={toggleCountIn}
+                aria-label="Count-in"
+                disabled={!isPlayerReady || isOriginal}
+                className="h-9 rounded-full px-3 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
+              >
+                <Hourglass className="h-3.5 w-3.5 mr-1" /> Count-in
+              </Toggle>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>{isOriginal ? 'Count-in is available in Transcription playback mode' : 'A bar of clicks before playback starts'}</TooltipContent>
+        </Tooltip>
         {neck && (
-          <Toggle
-            pressed={showNeck}
-            onPressedChange={setShowNeck}
-            aria-label="Neck"
-            title="Show where the notes being played are on the neck"
-            className="h-11 rounded-full px-4 data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
-          >
-            <Guitar className="h-4 w-4 mr-1" /> Neck
-          </Toggle>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span>
+                <Toggle
+                  pressed={showNeck}
+                  onPressedChange={setShowNeck}
+                  aria-label="Neck"
+                  className="h-9 rounded-full px-3 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow"
+                >
+                  <Guitar className="h-3.5 w-3.5 mr-1" /> Neck
+                </Toggle>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>Show live finger positions on the fretboard</TooltipContent>
+          </Tooltip>
         )}
         {controls}
-        <Equalizer active={isPlaying} className="h-6 ml-1" />
-        <div className="flex flex-wrap items-center gap-3 ml-auto text-sm text-muted-foreground">
+        <Equalizer active={isPlaying} className="h-5 ml-0.5" />
+        <div className="flex flex-wrap items-center gap-2 ml-auto text-xs text-muted-foreground">
           {media && (
             <ToggleGroup
               type="single"
-              value={source}
+              value={isOriginal ? 'original' : 'synth'}
               onValueChange={(value) => value && setSource(value as Source)}
               aria-label="Sound"
               className="rounded-full border p-0.5"
             >
-              <ToggleGroupItem value="synth" className="h-8 rounded-full px-3 text-xs" title="Hear the transcription">
+              <ToggleGroupItem value="synth" className="h-7 rounded-full px-2.5 text-xs" title="Hear the transcription">
                 Transcription
               </ToggleGroupItem>
-              <ToggleGroupItem value="original" className="h-8 rounded-full px-3 text-xs" title="Hear the original recording, with the score following it">
+              <ToggleGroupItem value="original" className="h-7 rounded-full px-2.5 text-xs" title="Hear the original recording, with the score following it">
                 <AudioLines className="h-3.5 w-3.5 mr-1" /> Original
               </ToggleGroupItem>
             </ToggleGroup>
           )}
-          <span className="flex items-center gap-2">
-            Speed
-            <Select value={speed} onValueChange={changeSpeed}>
-              <SelectTrigger className="h-9 w-[88px] rounded-full" aria-label="Playback speed">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {SPEEDS.map((s) => (
-                  <SelectItem key={s} value={s}>{Number(s) * 100}%</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </span>
+          <Select value={speed} onValueChange={changeSpeed}>
+            <SelectTrigger className="h-8 w-[82px] rounded-full text-xs" aria-label="Playback speed" title="Playback speed">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {SPEEDS.map((s) => (
+                <SelectItem key={s} value={s}>{Math.round(Number(s) * 100)}%</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={zoom} onValueChange={changeZoom}>
+            <SelectTrigger className="h-8 w-[84px] rounded-full text-xs gap-1" aria-label="Score zoom" title="Score zoom">
+              <ZoomIn className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ZOOMS.map((z) => (
+                <SelectItem key={z.value} value={z.value}>{z.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
         {!isPlayerReady && !error && (
           <span className="flex items-center text-xs text-muted-foreground">
@@ -700,6 +847,42 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
           </span>
         )}
       </div>
+
+      {/* Compact playback progress scrubber + bar/time counter */}
+      {isPlayerReady && position.endMs > 0 && (
+        <div className="flex items-center gap-3 border-b bg-background/30 px-4 py-1.5 text-[11px] text-muted-foreground">
+          <span className="tabular-nums shrink-0 font-medium text-foreground/80">
+            Bar {position.currentBar} / {position.totalBars}
+          </span>
+          <div
+            role="slider"
+            tabIndex={0}
+            aria-label="Playback position"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(position.endMs / 1000)}
+            aria-valuenow={Math.round(position.currentMs / 1000)}
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              seekRatio((e.clientX - rect.left) / rect.width);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                seekRatio((position.currentMs + 3000) / position.endMs);
+              } else if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                seekRatio((position.currentMs - 3000) / position.endMs);
+              }
+            }}
+            className="relative h-2 flex-1 cursor-pointer rounded-full bg-secondary overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <div className="h-full bg-gradient-to-r from-gh-orange to-gh-yellow transition-[width] duration-100" style={{ width: `${progressPct}%` }} />
+          </div>
+          <span className="tabular-nums shrink-0">
+            {formatDuration(position.currentMs / 1000)} / {formatDuration(position.endMs / 1000)}
+          </span>
+        </div>
+      )}
 
       {toolbar && <div className="flex flex-wrap items-center gap-3 border-b px-4 py-2">{toolbar}</div>}
       {notice && (
@@ -723,11 +906,16 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
             }
             onPick={neck.onPick}
           />
+          {chosen && !isPlaying && (neck.alternatives?.length ?? 0) > 0 && (
+            <p className="mt-1 text-[11px] text-muted-foreground text-center">
+              Click any dashed circle on the neck to move this note to that string.
+            </p>
+          )}
         </div>
       )}
       </div>
 
-      {error && <p className="px-4 py-3 text-sm text-destructive">Could not render the score: {error}</p>}
+      {error && <p role="alert" className="px-4 py-3 text-sm text-destructive">Could not render the score: {error}</p>}
 
       <div ref={scrollRef} className="relative bg-[#0d0c1b]">
         {isRendering && (
@@ -766,9 +954,8 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
               className="lens-clone pointer-events-none absolute z-[1001] overflow-hidden rounded-full border-2 border-gh-yellow/80 bg-[#0d0c1b] shadow-[0_0_28px_6px_rgba(255,214,0,0.3)]"
               style={{ left: dragTip.x - LENS_RADIUS, top: dragTip.y - LENS_RADIUS, width: LENS_RADIUS * 2, height: LENS_RADIUS * 2 }}
             >
-              {/* Brighter than the score itself, so its lines and spaces read clearly. */}
-              <style>{`.lens-clone .at { font-family: ${lens.font || 'inherit'}; line-height: 1; } .lens-clone svg { filter: brightness(2.2) saturate(0.6); }`}</style>
               <div
+                ref={lensCloneRef}
                 className="absolute origin-top-left"
                 style={{
                   left: LENS_RADIUS - (dragTip.x - lens.x) * LENS_ZOOM,
@@ -777,7 +964,6 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
                   height: lens.h,
                   transform: `scale(${LENS_ZOOM})`,
                 }}
-                dangerouslySetInnerHTML={{ __html: lens.html }}
               />
               {/* Ledger lines up to the note, when it lands above or below the staff. */}
               {lens.on === 'staff' &&
@@ -810,7 +996,10 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
               role="status"
               data-testid="drag-tip"
               className="pointer-events-none absolute z-[1001] -translate-x-1/2 whitespace-nowrap text-center"
-              style={{ left: dragTip.x, top: dragTip.y - LENS_RADIUS - (dragTip.text.includes(' · ') ? 64 : 42) }}
+              style={{
+                left: dragTip.x,
+                top: dragTip.y - LENS_RADIUS < 72 ? dragTip.y + LENS_RADIUS + 12 : dragTip.y - LENS_RADIUS - (dragTip.text.includes(' · ') ? 64 : 42),
+              }}
             >
               <div className="font-display text-3xl leading-none text-gh-yellow drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">{dragTip.text.split(' · ')[0]}</div>
               {dragTip.text.includes(' · ') && (
@@ -822,6 +1011,8 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
       </div>
     </div>
   );
-};
+});
+
+ScoreView.displayName = 'ScoreView';
 
 export default ScoreView;

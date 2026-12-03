@@ -1,7 +1,7 @@
 import { Midi } from '@tonejs/midi';
 import type { NoteEvent } from '../../../../shared/ipc';
 import type { Instrument } from '../../../../shared/instruments';
-import { meterTicks, type Arrangement, type PlacedNote, type TabBeat, type Techniques } from './arrange';
+import { isReentrantTuning, meterTicks, type Arrangement, type PlacedNote, type TabBeat, type Techniques } from './arrange';
 import { alphaTexPitch, chordIntervals, formatChord, harmony, makeKey, type Harmony, type Key } from './theory';
 import { chordVoicing } from './voicing';
 
@@ -19,7 +19,7 @@ export interface ScoreHeader {
 }
 
 function quote(text: string): string {
-  return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  return `"${text.replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
 interface ChordLabel {
@@ -298,7 +298,9 @@ export function tempoMarks(arrangement: Arrangement): TempoMark[] {
   let elapsed = 0;
   for (let bar = 0; bar < barTimes.length - 1; bar++) {
     const target = barTimes[bar + 1] - barTimes[0];
-    const exact = (quartersIn(bar) * 60) / Math.max(1e-3, target - elapsed);
+    const barDuration = Math.max(1e-3, barTimes[bar + 1] - barTimes[bar]);
+    const compensated = Math.min(barDuration * 1.15, Math.max(barDuration * 0.85, target - elapsed));
+    const exact = (quartersIn(bar) * 60) / Math.max(1e-3, compensated);
     let bpm = Math.min(999, Math.max(10, exact));
     let visible = false;
     if (bar === 0 || Math.abs(Math.round(bpm) - shown) / shown >= 0.04) {
@@ -318,27 +320,32 @@ export function tempoMarks(arrangement: Arrangement): TempoMark[] {
 }
 
 /** Renders an arrangement as alphaTex: standard notation plus tablature, one track. */
-export function toAlphaTex(arrangement: Arrangement, header: ScoreHeader): string {
+export function toAlphaTex(arrangement: Arrangement, header: ScoreHeader & { staffMode?: 'both' | 'tabs' | 'score' }): string {
   const { instrument, key, capo = 0 } = header;
   const { meter } = arrangement;
   const stringCount = header.tuning.length;
+  const withBass = !isReentrantTuning(header.tuning);
   const labels =
     header.chords === false
       ? arrangement.bars.map((beats) => beats.map(() => null))
-      : chordLabels(arrangement, header.tuning, instrument.frets, capo, makeFlats(key, capo), instrument.id !== 'ukulele');
-  // One diagram per chord name: the first voicing used.
+      : chordLabels(arrangement, header.tuning, Math.max(1, instrument.frets - capo), capo, makeFlats(key, capo), withBass);
+  // One diagram per chord name: the first voicing used (omitted on bass where 4-string chord boxes are muddy).
   const diagrams = new Map<string, ChordLabel>();
-  for (const label of labels.flat()) if (label && !diagrams.has(label.name)) diagrams.set(label.name, label);
+  if (instrument.id !== 'bass') {
+    for (const label of labels.flat()) if (label && !diagrams.has(label.name)) diagrams.set(label.name, label);
+  }
 
   const [initial, ...changes] = tempoMarks(arrangement);
   const tempoAt = new Map(changes.map((mark) => [mark.bar, mark]));
+  const staffDirective =
+    header.staffMode === 'tabs' ? '\\staff {tabs}' : header.staffMode === 'score' ? '\\staff {score}' : '\\staff {score tabs}';
   const lines = [
     `\\title ${quote(header.title)}`,
     // alphaTab counts the tempo in quarter notes.
     `\\tempo ${initial?.bpm ?? Math.round(header.bpm * meter.quartersPerBeat)}`,
     '.',
     `\\track ${quote(instrument.name)}`,
-    '\\staff {score tabs}',
+    staffDirective,
     `\\instrument ${instrument.alphaTexInstrument}`,
     `\\tuning ${[...header.tuning].reverse().map(alphaTexPitch).join(' ')}`,
     ...(capo ? [`\\capo ${capo}`] : []),
@@ -382,14 +389,18 @@ export function toMidi(notes: NoteEvent[], header: Pick<ScoreHeader, 'title' | '
   const midi = new Midi();
   midi.header.name = header.title;
   if (arrangement) {
-    // Before bar 1 the first tempo applies; each mark then starts exactly where its bar does.
+    // Before bar 1 the first tempo applies; each mark then starts exactly where its bar does,
+    // accounting for a shorter pickup bar (anacrusis) when present.
     const ppq = midi.header.ppq;
     const marks = tempoMarks(arrangement);
+    const initialBpm = marks[0]?.bpm ?? header.bpm;
     const quartersPerBar = arrangement.meter.beatsPerBar * arrangement.meter.quartersPerBeat;
-    const firstBar = (Math.max(0, arrangement.startTime) * marks[0].bpm) / 60;
+    const pickupQuarters = quartersPerBar * (1 - arrangement.pickup / meterTicks(arrangement.meter).bar);
+    const quartersBeforeBar = (bar: number) => (bar === 0 ? 0 : pickupQuarters + (bar - 1) * quartersPerBar);
+    const firstBar = (Math.max(0, arrangement.startTime) * initialBpm) / 60;
     midi.header.tempos = [
-      { ticks: 0, bpm: marks[0].bpm },
-      ...marks.slice(1).map((mark) => ({ ticks: Math.round((firstBar + mark.bar * quartersPerBar) * ppq), bpm: mark.bpm })),
+      { ticks: 0, bpm: initialBpm },
+      ...marks.slice(1).map((mark) => ({ ticks: Math.round((firstBar + quartersBeforeBar(mark.bar)) * ppq), bpm: mark.bpm })),
     ];
     midi.header.timeSignatures = [{ ticks: 0, timeSignature: [arrangement.meter.numerator, arrangement.meter.denominator] }];
     midi.header.update();

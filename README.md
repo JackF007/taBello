@@ -6,7 +6,7 @@ Give TaBello an audio or video file — a lesson, a live clip, a demo you record
 notation and tablature you can play back, slow down, fix and export. Free and open source; no account,
 no upload.
 
-> **Public beta** (0.1.0-beta): it works, and it still has rough edges. Tell us what goes wrong with
+> **Public beta** (`0.1.0-beta.1`): it works, and it still has rough edges. Tell us what goes wrong with
 > *Report a problem* at the bottom of the app.
 
 ![Trying Greensleeves, then playing it along the recording: each note lights up on the neck](docs/screenshots/demo.gif)
@@ -21,7 +21,7 @@ no upload.
   passage, slow it down, add a count-in, transpose with a capo.
 - ✏️ **Fix notes by taking them**: drag them on the staff or the tab, change their value, move them
   elsewhere on the neck, and save versions of your edits.
-- 📤 **Export** to Guitar Pro, MIDI or alphaTex.
+- 📤 **Export** to Guitar Pro, MIDI, alphaTex or Print / PDF.
 
 | Edit a note: drag it, the lens shows where it lands | Everything detected, the neck lit as it plays |
 | --- | --- |
@@ -38,29 +38,30 @@ release, under *Assets*):
 | **Linux** (Ubuntu, Debian, Mint…) | `TaBello-<version>-linux-amd64.deb` | Double-click it, choose *Install*. |
 | **Linux** (other) | `TaBello-<version>-linux-x86_64.AppImage` | Make it executable, then double-click it. |
 
-Windows may show "Windows protected your PC" the first time: click *More info → Run anyway*. A **Mac**
-build is coming; meanwhile, run it [from source](#contributing).
+Windows may show "Windows protected your PC" the first time: click *More info → Run anyway*.
+On **Ubuntu 24.04+**, prefer the `.deb` package (AppImage may require `--no-sandbox` due to AppArmor user-namespace restrictions).
+A **Mac** build is coming; meanwhile, run it [from source](#contributing).
 
 ## How to use it
 
-1. **Pick your instrument** — turn on **Isolate** for a full band recording.
-2. **Drop a recording** (MP3, WAV, FLAC, M4A, MP4, MOV, MKV… up to 15 minutes), or **Try** a sample.
+1. **Pick your instrument** — turn on **Isolate** for a full band recording (prompts a one-time ~98 MB model download).
+2. **Drop a recording** (MP3, WAV, FLAC, M4A, MP4, MOV, MKV… up to 15 minutes, or 10 minutes with *Isolate*), or **Try** a sample.
 3. **Check it and fix it.** The chips at the top show what was detected (✦): click one only if a guess
    is wrong. Press **Play**, or **Original** to hear the recording with the score following it. Click a
-   note to hear it, drag it to fix it, then **Save version** (Ctrl+S). **Export** when you are done.
+   note to hear it, drag it to fix it, press **+** (or `A`) to add a missing note, then **Save version** (`Ctrl/Cmd+S`). **Export** when you are done.
 
-Keys: Space play/pause · ↑/↓ a semitone · Delete · Ctrl+Z undo · Ctrl+S save a version.
+Keys: `Space` play/pause · `←/→` select note · `↑/↓` a semitone · `Alt+↑/↓` change string · `0–9` type fret · `A` add note · `Delete` · `Ctrl/Cmd+Z` undo · `Ctrl/Cmd+Shift+Z` redo · `Ctrl/Cmd+S` save version · `?` all shortcuts.
 
 ## Good to know
 
 - **Solo recordings work best.** For a band, turn on *Isolate*; clean, close recordings beat noisy ones.
 - **Tempo off by half or double?** Choose *Half* or *Double* in the tempo chip.
-- **Unusual tunings** (DADGAD, open G) and **6/8** are not guessed: pick them in their chips.
+- **Unusual tunings** (guitar DADGAD / open G, ukulele D tuning / baritone) are not guessed: pick them in their chips.
 - **Techniques** (bends, slides, hammer-ons…) are experimental: *Show* turns them off.
 - Rhythms are written on a 16th-note grid; very fast runs and dense chords can lose notes, and two
   guitars playing chords together are heard as one.
-- **Private**: everything runs on your computer. TaBello goes online only to download its separation
-  model once (about 100 MB) and to check GitHub for new versions (you can turn that off).
+- **Private**: your audio never leaves your computer. TaBello goes online only when you opt in to
+  download its separation model (~98 MB, once) and to check GitHub for new versions (which you can turn off).
 
 ## Under the hood
 

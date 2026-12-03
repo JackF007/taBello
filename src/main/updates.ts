@@ -46,6 +46,24 @@ interface Release {
   prerelease?: unknown;
 }
 
+const RELEASE_URL_PATH = /^\/jackf007\/tabello\/releases\/tag\/[^/?#]+$/i;
+
+function isOurReleaseUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'github.com' &&
+      parsed.port === '' &&
+      !parsed.username &&
+      !parsed.password &&
+      RELEASE_URL_PATH.test(parsed.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The newest published release after `current`, if any. Someone on a beta hears about newer betas
  * too; someone on a release only about releases.
@@ -58,7 +76,7 @@ export function newestRelease(releases: unknown, current: string): UpdateInfo | 
     if (release.draft === true || typeof release.tag_name !== 'string' || typeof release.html_url !== 'string') continue;
     if (release.prerelease === true && !onBeta) continue;
     // GitHub names are case-insensitive: the repository may be written taBello or TaBello.
-    if (!release.html_url.toLowerCase().startsWith('https://github.com/jackf007/tabello/releases/')) continue;
+    if (!isOurReleaseUrl(release.html_url)) continue;
     const version = release.tag_name.replace(/^v/, '');
     if (!parse(version) || compareVersions(version, current) <= 0) continue;
     if (!best || compareVersions(version, best.version) > 0) best = { version, url: release.html_url };
@@ -69,7 +87,13 @@ export function newestRelease(releases: unknown, current: string): UpdateInfo | 
 /** Asks GitHub for the releases; any failure (offline, rate limit) simply means "nothing new". */
 export async function checkForUpdate(current: string, fetch: typeof globalThis.fetch): Promise<UpdateInfo | null> {
   try {
-    const response = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
+    const response = await fetch(RELEASES_API, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `TaBello/${current}`,
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
     if (!response.ok) return null;
     return newestRelease(await response.json(), current);
   } catch {

@@ -4,7 +4,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { ClickTrack, IpcResult, NoteEvent, Sensitivity, TranscriptionProgress } from '../../shared/ipc';
 import type { InstrumentId } from '../../shared/instruments';
-import type { WorkerMessage, WorkerRequest } from './messages';
+import { log } from '../log';
+import type { MainToWorkerMessage, WorkerMessage, WorkerRequest } from './messages';
 
 export type SeparationJob = NonNullable<WorkerRequest['separation']>;
 
@@ -16,7 +17,13 @@ export interface TranscriptionOutput {
   metronome?: ClickTrack;
 }
 
-let active: { child: UtilityProcess; cancelled: boolean } | null = null;
+interface ActiveJob {
+  child: UtilityProcess;
+  cancelled: boolean;
+  killTimer?: ReturnType<typeof setTimeout>;
+}
+
+let active: ActiveJob | null = null;
 
 /** In a packaged app the binary is unpacked next to app.asar (see asarUnpack in electron-builder.yml). */
 function ffmpegPath(): string | null {
@@ -28,9 +35,17 @@ export function isTranscribing(): boolean {
 }
 
 export function cancelTranscription(): void {
-  if (!active) return;
+  if (!active || active.cancelled) return;
   active.cancelled = true;
-  active.child.kill();
+  const { child } = active;
+  try {
+    child.postMessage({ type: 'cancel' } satisfies MainToWorkerMessage);
+  } catch {
+    child.kill();
+    return;
+  }
+  // Give the worker 1 s to terminate its FFmpeg child cleanly before force-killing.
+  active.killTimer = setTimeout(() => child.kill(), 1000);
 }
 
 /** Runs one transcription job in a dedicated utility process. Only one job runs at a time. */
@@ -61,17 +76,25 @@ export function transcribe(
     });
   }
 
-  const child = utilityProcess.fork(WORKER_PATH, [], { serviceName: 'TaBello transcription', stdio: 'inherit' });
-  const job = { child, cancelled: false };
+  const child = utilityProcess.fork(WORKER_PATH, [], { serviceName: 'TaBello transcription', stdio: ['ignore', 'ignore', 'pipe'] });
+  const job: ActiveJob = { child, cancelled: false };
   active = job;
+
+  child.stderr?.setEncoding('utf8');
+  child.stderr?.on('data', (chunk: string) => {
+    const trimmed = chunk.trim();
+    if (trimmed) log('error', `Worker: ${trimmed.slice(0, 1000)}`);
+  });
 
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (result: IpcResult<TranscriptionOutput>) => {
+    const finish = (result: IpcResult<TranscriptionOutput>, killNow = false) => {
       if (settled) return;
       settled = true;
+      if (job.killTimer) clearTimeout(job.killTimer);
       if (active === job) active = null;
-      child.kill();
+      if (killNow) child.kill();
+      else setTimeout(() => child.kill(), 500);
       resolve(result);
     };
 
@@ -81,13 +104,18 @@ export function transcribe(
       else finish({ ok: false, error: { code: message.code, message: message.message } });
     });
 
+    child.on('error', (type, location, report) => {
+      log('error', `Transcription worker error (${type} at ${location}): ${report}`);
+      finish({ ok: false, error: { code: 'failed', message: 'The transcription worker encountered an unexpected error.' } }, true);
+    });
+
     child.on('exit', (code) => {
-      if (job.cancelled) finish({ ok: false, error: { code: 'cancelled', message: 'Transcription cancelled.' } });
-      else finish({ ok: false, error: { code: 'failed', message: `The transcription process stopped unexpectedly (code ${code}).` } });
+      if (job.cancelled) finish({ ok: false, error: { code: 'cancelled', message: 'Transcription cancelled.' } }, true);
+      else finish({ ok: false, error: { code: 'failed', message: `The transcription process stopped unexpectedly (code ${code}).` } }, true);
     });
 
     onProgress({ stage: 'starting', fraction: 0 });
     const request: WorkerRequest = { inputPath, ffmpegPath: binary, instrument, sensitivity, separation };
-    child.once('spawn', () => child.postMessage(request));
+    child.once('spawn', () => child.postMessage({ type: 'start', request } satisfies MainToWorkerMessage));
   });
 }

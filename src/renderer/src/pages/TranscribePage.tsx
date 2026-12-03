@@ -27,12 +27,19 @@ const SENSITIVITY_LABELS: Record<Sensitivity, string> = {
   high: 'Sensitive',
 };
 
+const SENSITIVITY_HINTS: Record<Sensitivity, string> = {
+  low: 'Ignores background noise and ghost overtones best (recommended for noisy rooms).',
+  normal: 'Good balance of note accuracy and clean tablature for most recordings.',
+  high: 'Picks up soft or distant notes (recommended for quiet fingerstyle or acoustic demos).',
+};
+
 const TranscribePage = () => {
   const [instrument, setInstrument] = useState<InstrumentId>('guitar');
   const [sensitivity, setSensitivity] = useState<Sensitivity>('normal');
   const [isolate, setIsolate] = useState(false);
   const [source, setSource] = useState<{ name: string; isolate: boolean } | null>(null);
   const [progress, setProgress] = useState<TranscriptionProgress | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const { data: model } = useSeparationModel();
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -61,6 +68,7 @@ const TranscribePage = () => {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setProgress(null);
+      setCancelling(false);
     }
   };
 
@@ -86,7 +94,7 @@ const TranscribePage = () => {
       <section className="grid items-center gap-10 lg:grid-cols-[1.1fr_0.9fr] mb-10">
         <div className="animate-rise-in">
           <span className="inline-flex items-center gap-1.5 rounded-full border bg-card/70 px-3 py-1 text-xs font-semibold text-muted-foreground mb-5">
-            <ShieldCheck className="h-3.5 w-3.5 text-gh-green" /> 100% offline
+            <ShieldCheck className="h-3.5 w-3.5 text-gh-green" /> Audio stays 100% offline
           </span>
           <h1 className="text-5xl leading-[1.05] mb-5">
             Turn any recording
@@ -107,27 +115,29 @@ const TranscribePage = () => {
           <InstrumentPicker value={instrument} onChange={setInstrument} disabled={busy} />
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm uppercase tracking-widest text-muted-foreground">Sensitivity</span>
-          <ToggleGroup
-            type="single"
-            value={sensitivity}
-            onValueChange={(value) => value && setSensitivity(value as Sensitivity)}
-            disabled={busy}
-            className="rounded-full bg-secondary p-1"
-            title="Sensitive picks up quiet notes in soft or distant recordings; Strict ignores more noise."
-          >
-            {(Object.keys(SENSITIVITY_LABELS) as Sensitivity[]).map((s) => (
-              <ToggleGroupItem
-                key={s}
-                value={s}
-                className="h-8 rounded-full px-4 data-[state=on]:bg-background data-[state=on]:text-foreground"
-              >
-                {SENSITIVITY_LABELS[s]}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-          <AboutAi className="ml-auto text-muted-foreground" />
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm uppercase tracking-widest text-muted-foreground">Sensitivity</span>
+            <ToggleGroup
+              type="single"
+              value={sensitivity}
+              onValueChange={(value) => value && setSensitivity(value as Sensitivity)}
+              disabled={busy}
+              className="rounded-full bg-secondary p-1"
+            >
+              {(Object.keys(SENSITIVITY_LABELS) as Sensitivity[]).map((s) => (
+                <ToggleGroupItem
+                  key={s}
+                  value={s}
+                  className="h-8 rounded-full px-4 data-[state=on]:bg-background data-[state=on]:text-foreground"
+                >
+                  {SENSITIVITY_LABELS[s]}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            <AboutAi className="ml-auto text-muted-foreground" />
+          </div>
+          <p className="text-xs text-muted-foreground">{SENSITIVITY_HINTS[sensitivity]}</p>
         </div>
 
         <IsolateControl
@@ -147,8 +157,17 @@ const TranscribePage = () => {
                   <p className="text-sm text-muted-foreground">{stages[currentStage]?.label}…</p>
                 </div>
                 <span className="ml-auto font-display text-3xl tabular-nums text-fire">{percent}%</span>
-                <Button variant="outline" size="sm" className="rounded-full" onClick={() => requireApi().cancelTranscription()}>
-                  Cancel
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="rounded-full"
+                  disabled={cancelling}
+                  onClick={() => {
+                    setCancelling(true);
+                    void requireApi().cancelTranscription();
+                  }}
+                >
+                  {cancelling ? 'Cancelling…' : 'Cancel'}
                 </Button>
               </div>
               <div
@@ -182,7 +201,7 @@ const TranscribePage = () => {
               </ol>
             </div>
           ) : (
-            <UploadSection onFileSelected={start} />
+            <UploadSection onFileSelected={start} maxMinutes={useIsolation ? 10 : 15} />
           )}
         </div>
 

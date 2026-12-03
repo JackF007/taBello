@@ -1,29 +1,21 @@
 import { useEffect, useState } from 'react';
 import { tabello } from '@/lib/api';
-import { setMusicEnabled } from '@/lib/menuMusic';
-import { REPORT_URL, type AppInfo, type Preferences } from '../../../shared/ipc';
+import { usePreferences } from '@/lib/preferences';
+import { REPORT_URL, type AppInfo } from '../../../shared/ipc';
 
-const link = 'underline-offset-2 hover:text-foreground hover:underline';
+const link = 'underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded';
 
 const Footer = () => {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
-  const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const { preferences, updatePreferences } = usePreferences();
 
   useEffect(() => {
     tabello?.getAppInfo().then(setAppInfo).catch(() => setAppInfo(null));
-    tabello?.getPreferences().then(setPreferences).catch(() => setPreferences(null));
   }, []);
-
-  const toggle = async (key: keyof Preferences) => {
-    if (!tabello || !preferences) return;
-    const saved = await tabello.setPreferences({ ...preferences, [key]: !preferences[key] });
-    setPreferences(saved);
-    if (key === 'music') setMusicEnabled(saved.music);
-  };
 
   return (
     <footer className="space-y-1.5 py-5 px-6 text-xs text-muted-foreground text-center">
-      <p>TaBello{appInfo && ` v${appInfo.version}`} · © 2026 JackF007 · free software (GPL-3.0) · runs 100% on your computer</p>
+      <p>TaBello{appInfo && ` v${appInfo.version}`} · © 2026 JackF007 · free software (GPL-3.0) · audio stays 100% on your computer</p>
       {tabello && (
         <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
           <a href={REPORT_URL} target="_blank" rel="noreferrer" className={link}>
@@ -39,13 +31,18 @@ const Footer = () => {
               <button
                 type="button"
                 className={link}
-                onClick={() => void toggle('checkForUpdates')}
+                onClick={() => updatePreferences({ checkForUpdates: !preferences.checkForUpdates })}
                 title="At startup, TaBello asks GitHub whether a newer version is out (nothing else is sent)"
               >
                 Check for updates: {preferences.checkForUpdates ? 'on' : 'off'}
               </button>
               <span aria-hidden>·</span>
-              <button type="button" className={link} onClick={() => void toggle('music')} title="The soft tune TaBello plays in its menus; it stops whenever a song is open">
+              <button
+                type="button"
+                className={link}
+                onClick={() => updatePreferences({ music: !preferences.music })}
+                title="The soft tune TaBello plays in its menus; it stops whenever a song is open"
+              >
                 Music: {preferences.music ? 'on' : 'off'}
               </button>
             </>

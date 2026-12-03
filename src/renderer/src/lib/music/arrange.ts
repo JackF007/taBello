@@ -205,7 +205,9 @@ function quantize(notes: NoteEvent[], options: ArrangeOptions, meter: Meter, low
   const grid = options.beats && options.beats.length >= 2 ? beatGrid(options.beats) : constantGrid(options.bpm, options.offset);
   const slotsPerBar = meter.slotsPerBeat * meter.beatsPerBar;
   // Beat 0 is the beat at or just before the first note.
-  const origin = anchorBeat(grid, Math.min(...notes.map((n) => n.start)));
+  let earliest = Infinity;
+  for (const n of notes) if (n.start < earliest) earliest = n.start;
+  const origin = anchorBeat(grid, earliest);
   const slotOf = (t: number) => Math.round((grid.toBeat(t) - origin) * meter.slotsPerBeat);
   // Bars start on the chosen downbeat; a pickup before it gets a bar of its own.
   const phaseSlots = ((options.barPhase ?? 0) % meter.beatsPerBar) * meter.slotsPerBeat;
@@ -247,31 +249,73 @@ function quantize(notes: NoteEvent[], options: ArrangeOptions, meter: Meter, low
   };
 }
 
+/** True when open strings are not in non-decreasing pitch order (e.g. standard high-G ukulele). */
+export function isReentrantTuning(tuning: number[]): boolean {
+  for (let i = 1; i < tuning.length; i++) if (tuning[i] < tuning[i - 1]) return true;
+  return false;
+}
+
 /** All ways to play a set of pitches on distinct strings, cheapest first. */
-function fingerings(pitches: ChordPitch[], tuning: number[], frets: number): Fingering[] {
+function fingerings(pitches: ChordPitch[], tuning: number[], frets: number, limit = MAX_CANDIDATES): Fingering[] {
   const results: PlacedNote[][] = [];
   const sorted = [...pitches].sort((a, b) => b.pitch - a.pitch);
-  const assign = (i: number, used: Set<number>, acc: PlacedNote[]) => {
+  const reentrant = isReentrantTuning(tuning);
+  // Pre-sort candidate strings per pitch by ascending fret so low-neck shapes are explored first
+  // before the search cap is reached.
+  const stringOrder = sorted.map(({ pitch, hint }) => {
+    const hinted = hint !== undefined && hint < tuning.length && pitch - tuning[hint] >= 0 && pitch - tuning[hint] <= frets;
+    if (hinted) return [hint!];
+    const valid: { string: number; fret: number }[] = [];
+    for (let string = 0; string < tuning.length; string++) {
+      const fret = pitch - tuning[string];
+      if (fret >= 0 && fret <= frets) valid.push({ string, fret });
+    }
+    valid.sort((a, b) => a.fret - b.fret || a.string - b.string);
+    return valid.map((v) => v.string);
+  });
+
+  const assign = (i: number, used: Set<number>, acc: PlacedNote[], minFret: number, maxFret: number) => {
     if (results.length >= 500) return;
     if (i === sorted.length) {
       results.push([...acc]);
       return;
     }
-    const { pitch, hint, sources } = sorted[i];
-    // A string chosen by the user wins whenever that string can play the note.
-    const hinted = hint !== undefined && hint < tuning.length && pitch - tuning[hint] >= 0 && pitch - tuning[hint] <= frets;
-    for (let string = 0; string < tuning.length; string++) {
-      if (hinted && string !== hint) continue;
+    const { pitch, sources } = sorted[i];
+    for (const string of stringOrder[i]) {
+      if (used.has(string)) continue;
       const fret = pitch - tuning[string];
-      if (used.has(string) || fret < 0 || fret > frets) continue;
+      const nextMin = fret > 0 ? Math.min(minFret, fret) : minFret;
+      const nextMax = fret > 0 ? Math.max(maxFret, fret) : maxFret;
+      // Prune unplayable wide stretches during search when alternatives exist.
+      if (nextMax > 0 && nextMin < Infinity && nextMax - nextMin > 6 && sorted.length >= 3) continue;
       used.add(string);
       acc.push({ string, fret, pitch, tied: false, sources });
-      assign(i + 1, used, acc);
+      assign(i + 1, used, acc, nextMin, nextMax);
       acc.pop();
       used.delete(string);
     }
   };
-  assign(0, new Set(), []);
+  assign(0, new Set(), [], Infinity, 0);
+  // Fallback without the span pruning if a 3+ note chord strictly requires a >6 fret stretch.
+  if (results.length === 0 && sorted.length >= 3) {
+    const assignUnpruned = (i: number, used: Set<number>, acc: PlacedNote[]) => {
+      if (results.length >= 200) return;
+      if (i === sorted.length) {
+        results.push([...acc]);
+        return;
+      }
+      const { pitch, sources } = sorted[i];
+      for (const string of stringOrder[i]) {
+        if (used.has(string)) continue;
+        used.add(string);
+        acc.push({ string, fret: pitch - tuning[string], pitch, tied: false, sources });
+        assignUnpruned(i + 1, used, acc);
+        acc.pop();
+        used.delete(string);
+      }
+    };
+    assignUnpruned(0, new Set(), []);
+  }
 
   const needFinger = new Set(pitches.filter((p) => p.fretted).flatMap((p) => p.sources));
   return results
@@ -283,11 +327,13 @@ function fingerings(pitches: ChordPitch[], tuning: number[], frets: number): Fin
       const averageFret = notes.reduce((s, n) => s + n.fret, 0) / notes.length;
       const highestFret = Math.max(...notes.map((n) => n.fret));
       // Strings skipped inside a chord must be muted by the fingers: chord shapes use adjacent strings.
-      // (Not between a bass and a melody note far above it: a pinch in fingerpicking skips strings.)
+      // (Not on re-entrant tunings like high-G ukulele, nor between a bass and a melody note far above it.)
       const byString = [...notes].sort((a, b) => a.string - b.string);
-      const skipped = byString
-        .slice(1)
-        .reduce((sum, n, i) => sum + (Math.abs(n.pitch - byString[i].pitch) <= 7 ? n.string - byString[i].string - 1 : 0), 0);
+      const skipped = reentrant
+        ? 0
+        : byString
+            .slice(1)
+            .reduce((sum, n, i) => sum + (Math.abs(n.pitch - byString[i].pitch) <= 7 ? n.string - byString[i].string - 1 : 0), 0);
       // Stretches beyond 4 frets are barely playable; otherwise prefer compact shapes low on the neck,
       // and avoid the top of the neck unless nothing else works.
       const cost =
@@ -299,7 +345,7 @@ function fingerings(pitches: ChordPitch[], tuning: number[], frets: number): Fin
       return { notes: notes.sort((a, b) => a.string - b.string), cost, position };
     })
     .sort((a, b) => a.cost - b.cost)
-    .slice(0, MAX_CANDIDATES);
+    .slice(0, limit);
 }
 
 /**
@@ -307,15 +353,15 @@ function fingerings(pitches: ChordPitch[], tuning: number[], frets: number): Fin
  * note can also be left out at a price, as a guitarist would rather than leap up the neck for it:
  * the Viterbi search takes that option only when keeping the note would mean an absurd position.
  */
-function chordCandidates(chord: Chord, tuning: number[], frets: number): { candidates: Fingering[]; dropped: number } {
+function chordCandidates(chord: Chord, tuning: number[], frets: number, limit = MAX_CANDIDATES): { candidates: Fingering[]; dropped: number } {
   const pitches = [...chord.pitches].sort((a, b) => b.velocity - a.velocity).slice(0, tuning.length);
   let dropped = chord.pitches.length - pitches.length;
   while (pitches.length > 0) {
-    const candidates = fingerings(pitches, tuning, frets);
+    const candidates = fingerings(pitches, tuning, frets, limit);
     if (candidates.length > 0) {
       const quietest = pitches[pitches.length - 1];
       if (pitches.length >= 2 && quietest.velocity < pitches[0].velocity * QUIET_NOTE) {
-        const without = fingerings(pitches.slice(0, -1), tuning, frets).map((f) => ({ ...f, cost: f.cost + OPTIONAL_NOTE_COST, dropped: 1 }));
+        const without = fingerings(pitches.slice(0, -1), tuning, frets, limit).map((f) => ({ ...f, cost: f.cost + OPTIONAL_NOTE_COST, dropped: 1 }));
         candidates.push(...without);
       }
       return { candidates, dropped };
@@ -651,6 +697,18 @@ function splitBassVoice(events: VoiceEvent[], meter: Meter): [VoiceEvent[], Voic
     const ends = event.ends.filter((_, k) => k !== b);
     if (notes.length > 0) upper.push({ slot: event.slot, endSlot: Math.max(...ends), notes, ends, exact: event.exact });
   });
+  // Prevent a sustained Voice 2 bass note from ringing past an upper-voice note on the same string.
+  for (const b of bass) {
+    const bassString = b.notes[0].string;
+    for (const u of upper) {
+      if (u.slot <= b.slot || u.slot >= b.endSlot) continue;
+      if (u.notes.some((n) => n.string === bassString)) {
+        b.endSlot = u.slot;
+        b.ends = [u.slot];
+        break;
+      }
+    }
+  }
   return [upper, bass];
 }
 
@@ -663,7 +721,10 @@ function nearestHand(windows: HandWindow[], time: number): HandWindow | null {
 
 /** The frets (above the capo) the hand seen covers, with a fret to spare on each side. */
 function handFrets(window: HandWindow, capo: number): { low: number; high: number } {
-  return { low: window.low - capo - 1, high: window.high - capo + 1 };
+  // If a bright capo on the neck was detected as the nut, the vision frets are already relative
+  // to the capo (window.low <= capo): avoid double-subtracting capo in that case.
+  const effectiveCapo = capo > 0 && window.low <= capo ? 0 : capo;
+  return { low: window.low - effectiveCapo - 1, high: window.high - effectiveCapo + 1 };
 }
 
 /**
@@ -707,12 +768,17 @@ export function arrange(notes: NoteEvent[], options: ArrangeOptions): Arrangemen
   const grid = quantize(notes, options, meter, Math.min(...tuning), Math.max(...tuning) + frets);
 
   let droppedNotes = 0;
+  const windows = [...(options.handWindows ?? [])].sort((a, b) => a.time - b.time);
+  // Keep extra candidates before hand-vision scoring so upper-neck positions matching the video survive.
+  const candidateLimit = windows.length > 0 ? MAX_CANDIDATES * 3 : MAX_CANDIDATES;
   const playable: { chord: Chord; candidates: Fingering[] }[] = [];
   for (const chord of grid.chords) {
-    const { candidates, dropped } = chordCandidates(chord, tuning, frets);
+    const { candidates, dropped } = chordCandidates(chord, tuning, frets, candidateLimit);
     droppedNotes += dropped;
     if (candidates.length > 0) playable.push({ chord, candidates });
   }
+  const lowestOpen = Math.min(...tuning);
+  const reentrant = isReentrantTuning(tuning);
   // A lead line (single notes with bends or vibrato nearby) is played in a box, fingers on the frets:
   // open strings there cost more, as they cannot be bent, shaken or muted like the notes around them.
   // Most lead lines sit in the "first box": the hand on the key's tonic on the low string (A minor:
@@ -720,9 +786,9 @@ export function arrange(notes: NoteEvent[], options: ArrangeOptions): Arrangemen
   let box: number | null = null;
   const boxOf = () => {
     if (box === null) {
-      const key = detectKey(notes);
+      const key = detectKey(notes, reentrant);
       const tonic = key.mode === 'major' ? (key.tonic + 9) % 12 : key.tonic; // the relative minor's
-      box = ((tonic - tuning[0]) % 12 + 12) % 12;
+      box = ((tonic - lowestOpen) % 12 + 12) % 12;
       if (box < 3) box += 12;
     }
     return box;
@@ -731,7 +797,7 @@ export function arrange(notes: NoteEvent[], options: ArrangeOptions): Arrangemen
     const around = playable.slice(Math.max(0, i - LEAD_CONTEXT), i + LEAD_CONTEXT + 1);
     const single = around.filter((p) => p.chord.pitches.length === 1).length >= around.length * 0.8;
     // No bass under it (a fingerstyle melody with its bass is not a lead line).
-    const bassless = around.filter((p) => p.chord.pitches.some((pitch) => pitch.pitch < tuning[0] + 7)).length <= 1;
+    const bassless = around.filter((p) => p.chord.pitches.some((pitch) => pitch.pitch < lowestOpen + 7)).length <= 1;
     const lead = single && bassless && around.some((p) => p.chord.pitches.some((pitch) => pitch.fretted));
     if (!lead) return;
     // And lead players choose a position for the scale, not for being low on the neck.
@@ -749,18 +815,19 @@ export function arrange(notes: NoteEvent[], options: ArrangeOptions): Arrangemen
     });
   });
   // Where the video shows the hand, the fingerings there.
-  const windows = [...(options.handWindows ?? [])].sort((a, b) => a.time - b.time);
   if (windows.length > 0) {
     const capo = options.capo ?? 0;
     for (const entry of playable) {
       const time = Math.min(...entry.chord.pitches.flatMap((p) => p.sources.map((k) => notes[k].start)));
       const near = nearestHand(windows, time);
-      if (!near) continue;
-      const { low, high } = handFrets(near, capo);
-      entry.candidates = entry.candidates.map((c) => {
-        const outside = c.notes.reduce((sum, n) => sum + (n.fret === 0 ? 0 : Math.max(0, low - n.fret, n.fret - high)), 0);
-        return outside > 0 ? { ...c, cost: c.cost + outside * OUTSIDE_HAND_COST } : c;
-      });
+      if (near) {
+        const { low, high } = handFrets(near, capo);
+        entry.candidates = entry.candidates.map((c) => {
+          const outside = c.notes.reduce((sum, n) => sum + (n.fret === 0 ? 0 : Math.max(0, low - n.fret, n.fret - high)), 0);
+          return outside > 0 ? { ...c, cost: c.cost + outside * OUTSIDE_HAND_COST } : c;
+        });
+      }
+      entry.candidates = entry.candidates.sort((a, b) => a.cost - b.cost).slice(0, MAX_CANDIDATES);
     }
   }
   for (const entry of playable)

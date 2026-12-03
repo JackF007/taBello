@@ -74,19 +74,21 @@ function modelKeeper(): SeparationModelManager {
   return modelManager;
 }
 
-/**
- * Downloads the separation model in the background if it is missing, so that "Isolate" is ready
- * without asking (TABELLO_NO_MODEL_DOWNLOAD turns this off, e.g. for tests).
- */
-export function prepareSeparationModel(): void {
-  if (process.env.TABELLO_NO_MODEL_DOWNLOAD) return;
-  void modelKeeper().ensure();
+/** Cleans up any partial model downloads left on disk from an abrupt exit. */
+export function cleanStaleModelFiles(): Promise<void> {
+  return modelKeeper().cleanStale();
 }
 
-/** Rejects IPC calls from anything other than our own renderer (e.g. an injected iframe). */
+/** Aborts an in-flight model download during app shutdown without marking it declined. */
+export function shutdownSeparationModel(): void {
+  modelManager?.shutdown();
+}
+
+/** Rejects IPC calls from anything other than our own main renderer frame (e.g. an injected iframe). */
 function assertTrustedSender(event: IpcMainInvokeEvent, isTrustedUrl: (url: string) => boolean): void {
-  const url = event.senderFrame?.url;
-  if (!url || !isTrustedUrl(url)) {
+  const frame = event.senderFrame;
+  const url = frame?.url;
+  if (!frame || frame !== event.sender.mainFrame || !url || !isTrustedUrl(url)) {
     throw new Error(`Blocked IPC call from untrusted sender: ${url ?? 'unknown'}`);
   }
 }
@@ -105,8 +107,10 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean): voi
 
   handle(IpcChannels.setPreferences, async (_event, preferences: unknown): Promise<Preferences> => {
     if (!isPreferences(preferences)) throw new Error('Invalid preferences.');
+    const previous = await readPreferences(app.getPath('userData'));
     await writePreferences(app.getPath('userData'), preferences);
     if (!preferences.checkForUpdates) updateCheck = Promise.resolve(null);
+    else if (!previous.checkForUpdates) startUpdateCheck();
     return preferences;
   });
 
@@ -170,8 +174,9 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean): voi
 
   handle(IpcChannels.transcribe, async (event, payload: unknown): Promise<IpcResult<ProjectSummary>> => {
     const { path: inputPath, instrument, sensitivity, isolate } = (payload ?? {}) as Record<string, unknown>;
-    if (typeof inputPath !== 'string' || !path.isAbsolute(inputPath) || !validRequest(instrument, sensitivity, isolate)) {
-      return fail('invalid', 'Please choose an audio or video file from your computer.');
+    const isUnc = typeof inputPath === 'string' && (inputPath.startsWith('\\\\') || inputPath.startsWith('//'));
+    if (typeof inputPath !== 'string' || !path.isAbsolute(inputPath) || isUnc || !validRequest(instrument, sensitivity, isolate)) {
+      return fail('invalid', 'Please choose a local audio or video file from your computer.');
     }
     const isFile = await stat(inputPath).then((s) => s.isFile(), () => false);
     if (!isFile) return fail('not-found', 'The selected file could not be found.');
@@ -251,6 +256,12 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean): voi
     return project ? { ok: true, value: project } : fail('not-found', 'This project no longer exists.');
   });
 
+  handle(IpcChannels.renameProject, async (_event, id: unknown, title: unknown): Promise<IpcResult<ProjectSummary>> => {
+    if (typeof id !== 'string' || typeof title !== 'string' || !title.trim()) return fail('invalid', 'Please enter a valid title.');
+    const summary = await projects.renameProject(id, title);
+    return summary ? { ok: true, value: summary } : fail('not-found', 'This project no longer exists.');
+  });
+
   handle(IpcChannels.updateProjectSettings, async (_event, id: unknown, settings: unknown): Promise<IpcResult<ProjectSummary>> => {
     if (typeof id !== 'string' || !projects.isValidSettings(settings)) return fail('invalid', 'Invalid project settings.');
     const summary = await projects.updateProjectSettings(id, settings);
@@ -274,6 +285,18 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean): voi
     return saved ? { ok: true, value: saved } : fail('not-found', 'This project no longer exists.');
   });
 
+  handle(IpcChannels.renameNoteVersion, async (_event, id: unknown, versionId: unknown, name: unknown): Promise<IpcResult<NoteVersion[]>> => {
+    if (typeof id !== 'string' || typeof versionId !== 'string' || typeof name !== 'string' || !name.trim()) return fail('invalid', 'Invalid version name.');
+    const updated = await projects.renameNoteVersion(id, versionId, name);
+    return updated ? { ok: true, value: updated } : fail('not-found', 'This version no longer exists.');
+  });
+
+  handle(IpcChannels.deleteNoteVersion, async (_event, id: unknown, versionId: unknown): Promise<IpcResult<{ versions: NoteVersion[]; currentVersion: string | null }>> => {
+    if (typeof id !== 'string' || typeof versionId !== 'string') return fail('invalid', 'Invalid version.');
+    const result = await projects.deleteNoteVersion(id, versionId);
+    return result ? { ok: true, value: result } : fail('not-found', 'This version no longer exists.');
+  });
+
   handle(IpcChannels.loadNoteVersion, async (_event, id: unknown, versionId: unknown): Promise<IpcResult<NoteEvent[]>> => {
     if (typeof id !== 'string' || (versionId !== null && typeof versionId !== 'string')) return fail('invalid', 'Invalid version.');
     const notes = await projects.loadNoteVersion(id, versionId);
@@ -295,12 +318,19 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean): voi
       return fail('invalid', 'Invalid export request.');
     }
     const filter = EXPORT_FILTERS[format as ExportFormat];
-    // Strip characters that are invalid in file names on Windows/macOS/Linux, including control characters.
+    // Strip characters invalid in file names on Windows/macOS/Linux, trailing dots/spaces, and Windows device names.
     // eslint-disable-next-line no-control-regex
-    const safeName = suggestedName.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120) || 'tabello';
+    let safeName = suggestedName.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/g, '').trim().slice(0, 120);
+    if (!safeName || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(safeName)) safeName = 'tabello';
+    let defaultDir: string;
+    try {
+      defaultDir = app.getPath('documents');
+    } catch {
+      defaultDir = app.getPath('home');
+    }
     const options: Electron.SaveDialogOptions = {
       title: 'Export',
-      defaultPath: path.join(app.getPath('documents'), `${safeName}.${filter.extensions[0]}`),
+      defaultPath: path.join(defaultDir, `${safeName}.${filter.extensions[0]}`),
       filters: [filter],
     };
     const window = BrowserWindow.fromWebContents(event.sender);

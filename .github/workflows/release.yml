@@ -15,19 +15,39 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+      - name: Verify tag matches package.json version
+        run: |
+          pkg_version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$pkg_version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version v$pkg_version" >&2
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+
   build:
+    needs: verify
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
         # Add `macos-latest` back once the Apple Developer ID is ready (see docs/RELEASING.md).
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # Lifted to env so the Windows signing steps can test it in `if` (secrets are not allowed there).
-    env:
-      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -35,11 +55,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx electron-vite build
+      - name: Record bundled FFmpeg version
+        shell: bash
+        run: node -e "const p=require('ffmpeg-static'); console.log(require('node:child_process').execFileSync(p,['-version'],{encoding:'utf8'}).split('\n').slice(0,2).join('\n'));"
+      - run: npm run build
       - name: Build the installers (macOS signed when its certificates are set up)
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGNPATH_CONFIGURED: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
           # macOS: Developer ID certificate (.p12, base64) and an App Store Connect API key to notarize.
           MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
           MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
@@ -53,29 +77,47 @@ jobs:
             echo "Signing with a Developer ID and notarizing."
             export CSC_LINK="$MAC_CERTIFICATE" CSC_KEY_PASSWORD="$MAC_CERTIFICATE_PASSWORD"
             export APPLE_API_KEY="$RUNNER_TEMP/apple-api-key.p8"
-            printf '%s' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY"
+            (umask 077 && printf '%s' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY")
             args+=(-c.mac.identity="$MAC_IDENTITY" -c.mac.hardenedRuntime=true -c.mac.notarize=true
               -c.mac.entitlements=build/entitlements.mac.plist -c.mac.entitlementsInherit=build/entitlements.mac.plist)
           fi
-          # Windows is signed after the build by SignPath (below); every platform publishes to the draft.
-          npx electron-builder --publish always "${args[@]}"
-
-      # --- Windows: sign the installer with SignPath and replace the unsigned one on the release. ---
-      # These steps do nothing until SignPath is set up (SIGNPATH_API_TOKEN empty), so releases keep
-      # working unsigned in the meantime. SignPath signs in the cloud, so it is a step after the build;
-      # TaBello only checks GitHub for newer releases (no auto-update files to keep in sync), so
-      # swapping the signed .exe in afterwards is safe. See docs/RELEASING.md for the one-time setup.
-      - name: Upload the unsigned installer for signing
-        id: unsigned
-        if: runner.os == 'Windows' && env.SIGNPATH_API_TOKEN != ''
+          # When SignPath is configured on Windows, defer publishing until the isolated sign-windows job signs the artifact.
+          if [ "$RUNNER_OS" = Windows ] && [ "$SIGNPATH_CONFIGURED" = "true" ]; then
+            npx electron-builder --publish never -c.win.nsis.differentialPackage=false "${args[@]}"
+          else
+            npx electron-builder --publish always "${args[@]}"
+          fi
+      - name: Upload the unsigned Windows installer for signing
+        if: runner.os == 'Windows' && vars.SIGNPATH_ORGANIZATION_ID != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-installer-unsigned
           path: release/*/TaBello-Setup-*.exe
           if-no-files-found: error
+
+  # Isolated signing job: never runs npm ci or arbitrary build scripts with SIGNPATH_API_TOKEN present.
+  sign-windows:
+    needs: build
+    if: vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Find unsigned Windows artifact ID
+        id: unsigned
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7
+        with:
+          script: |
+            const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: context.runId,
+            });
+            const artifact = data.artifacts.find((a) => a.name === 'windows-installer-unsigned');
+            if (!artifact) throw new Error('windows-installer-unsigned artifact not found');
+            core.setOutput('artifact-id', artifact.id);
       - name: Sign the installer with SignPath
         id: signpath
-        if: runner.os == 'Windows' && env.SIGNPATH_API_TOKEN != ''
         uses: signpath/github-action-submit-signing-request@ced31329c0317e779dad2eec2a7c3bb46ea1343e # v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -86,9 +128,7 @@ jobs:
           github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
           wait-for-completion: true
           output-artifact-directory: signed
-      - name: Put the signed installer on the release
-        if: runner.os == 'Windows' && env.SIGNPATH_API_TOKEN != ''
-        shell: bash
+      - name: Upload the signed installer to the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$GITHUB_REF_NAME" signed/TaBello-Setup-*.exe --clobber

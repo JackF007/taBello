@@ -52,16 +52,6 @@ export default {
 					DEFAULT: 'hsl(var(--card))',
 					foreground: 'hsl(var(--card-foreground))'
 				},
-				sidebar: {
-					DEFAULT: 'hsl(var(--sidebar-background))',
-					foreground: 'hsl(var(--sidebar-foreground))',
-					primary: 'hsl(var(--sidebar-primary))',
-					'primary-foreground': 'hsl(var(--sidebar-primary-foreground))',
-					accent: 'hsl(var(--sidebar-accent))',
-					'accent-foreground': 'hsl(var(--sidebar-accent-foreground))',
-					border: 'hsl(var(--sidebar-border))',
-					ring: 'hsl(var(--sidebar-ring))'
-				},
 				gh: {
 					green: 'var(--gh-green)',
 					red: 'var(--gh-red)',
@@ -70,20 +60,6 @@ export default {
 					orange: 'var(--gh-orange)',
 					purple: 'var(--gh-purple)',
 				},
-				// Custom colors - renamed from tabgenius to tabello
-				tabello: {
-					50: '#f4f6fb',
-					100: '#e9ecf7',
-					200: '#d3daed',
-					300: '#b5bdde',
-					400: '#929bcb',
-					500: '#797eba',
-					600: '#6965a7',
-					700: '#5a558f',
-					800: '#4c4876',
-					900: '#423f63',
-					950: '#27253b',
-				}
 			},
 			fontFamily: {
 				display: ['"Russo One"', '"Inter Variable"', 'sans-serif'],
@@ -125,15 +101,6 @@ export default {
 				'rise-in': {
 					'0%': { opacity: '0', transform: 'translateY(14px) scale(0.98)' },
 					'100%': { opacity: '1', transform: 'translateY(0) scale(1)' }
-				},
-				'glow-pulse': {
-					'0%, 100%': { boxShadow: '0 0 0 0 var(--glow, rgb(255 138 31 / 0.5))' },
-					'50%': { boxShadow: '0 0 28px 2px var(--glow, rgb(255 138 31 / 0.5))' }
-				},
-				'wave': {
-					'0%': { transform: 'scaleY(0.2)' },
-					'50%': { transform: 'scaleY(1)' },
-					'100%': { transform: 'scaleY(0.2)' }
 				}
 			},
 			animation: {
@@ -145,12 +112,6 @@ export default {
 				'fade-in': 'fade-in 0.3s ease-in-out',
 				'pulse-soft': 'pulse-soft 2s ease-in-out infinite',
 				'rise-in': 'rise-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) both',
-				'glow-pulse': 'glow-pulse 2.4s ease-in-out infinite',
-				'wave1': 'wave 1.2s ease-in-out infinite',
-				'wave2': 'wave 1.2s ease-in-out infinite 0.1s',
-				'wave3': 'wave 1.2s ease-in-out infinite 0.2s',
-				'wave4': 'wave 1.2s ease-in-out infinite 0.3s',
-				'wave5': 'wave 1.2s ease-in-out infinite 0.4s',
 			}
 		}
 	},

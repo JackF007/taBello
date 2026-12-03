@@ -12,8 +12,15 @@ directories:
   output: release/${version}
 files:
   - out/**
-  # alphaTab's build plugin also copies its own soundfont; TaBello plays with GeneralUser GS instead.
+  # alphaTab's build plugin also copies its own soundfont and legacy font formats;
+  # TaBello plays with GeneralUser GS and Chromium only needs Bravura.woff2.
   - "!out/renderer/assets/soundfont/**"
+  - "!out/renderer/assets/Bravura*"
+  - "!out/renderer/assets/font/*.eot"
+  - "!out/renderer/assets/font/*.otf"
+  - "!out/renderer/assets/font/*.svg"
+  - "!out/renderer/assets/font/*.ttf"
+  - "!out/renderer/assets/font/*.woff"
   - package.json
 extraResources:
   # Shipped next to the app so users can read them (GPL-3.0 and third-party obligations).
@@ -21,6 +28,8 @@ extraResources:
     to: LICENSE.txt
   - from: THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
+  - from: out/THIRD_PARTY_LICENSES.txt
+    to: THIRD_PARTY_LICENSES.txt
   # Sample recordings (public-domain pieces, see shared/samples.ts).
   - from: resources/samples
     to: samples
@@ -47,7 +56,7 @@ nsis:
   # TaBello opens. Shortcuts on the desktop and in the Start menu; uninstall from Settings → Apps.
   oneClick: true
   perMachine: false
-  createDesktopShortcut: always
+  createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: TaBello
   runAfterFinish: true
