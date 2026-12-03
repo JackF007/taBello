@@ -21,7 +21,7 @@ no upload.
   passage, slow it down, add a count-in, transpose with a capo.
 - ✏️ **Fix notes by taking them**: drag them on the staff or the tab, change their value, move them
   elsewhere on the neck, and save versions of your edits.
-- 📤 **Export** to Guitar Pro, MIDI, alphaTex or Print / PDF.
+- 📤 **Export** a PDF to print, or to Guitar Pro, MIDI or alphaTex.
 
 | Edit a note: drag it, the lens shows where it lands | Everything detected, the neck lit as it plays |
 | --- | --- |
@@ -70,6 +70,7 @@ instrument (optional) → Spotify's [Basic Pitch](https://github.com/spotify/bas
 the notes → TaBello's music engine finds tempo, key, meter, tuning, capo, chords and fingering, guided
 by [MediaPipe](https://github.com/google-ai-edge/mediapipe) watching the hand in videos →
 [alphaTab](https://alphatab.net/) draws and plays the score. Built with Electron, React and TypeScript.
+The details, step by step, are in [docs/](docs/README.md).
 
 ## Contributing
 
