@@ -41,6 +41,10 @@ test.beforeAll(async () => {
     copyFileSync(process.env.TABELLO_DEMUCS_MODEL, path.join(dir, 'user-data', 'models', 'htdemucs.onnx'));
   }
 
+  // The tours of the first start are seen: the tests use the pages directly (one test shows them).
+  mkdirSync(path.join(dir, 'user-data'), { recursive: true });
+  writeFileSync(path.join(dir, 'user-data', 'preferences.json'), JSON.stringify({ toursSeen: ['home', 'project'] }));
+
   app = await electron.launch({
     args: ['.', `--user-data-dir=${path.join(dir, 'user-data')}`, ...(process.env.CI ? ['--no-sandbox'] : [])],
     // Not the 100 MB separation model at every run: the tests install it themselves when they need it.
@@ -387,6 +391,18 @@ test('transcribes a bundled sample', async () => {
   await expect(page.locator('.at-surface')).toBeVisible();
   await page.locator('#part').click();
   await page.getByRole('option', { name: 'Everything' }).click();
+
+  // The score as a PDF, for printing: the whole piece, notation and tab, with no window opened.
+  const pdf = path.join(dir, 'greensleeves.pdf');
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = (async () => ({ canceled: false, filePath })) as never;
+  }, pdf);
+  await page.getByRole('button', { name: 'Export' }).click();
+  await page.getByRole('menuitem', { name: /PDF/ }).click();
+  await expect.poll(() => existsSync(pdf) && statSync(pdf).size, { timeout: 30_000 }).toBeGreaterThan(5_000);
+  expect(readFileSync(pdf).subarray(0, 5).toString()).toBe('%PDF-');
+  expect(app.windows()).toHaveLength(1);
+  await expect(page.locator('#score-print')).toHaveCount(0);
 });
 
 test('transcribes a band sample for the instrument chosen, and its bass on demand', async () => {
@@ -456,6 +472,7 @@ test('offers a way to report problems and to turn the update check off', async (
   await page.getByRole('link', { name: 'Transcribe', exact: true }).click();
   await expect(page.locator('footer')).toContainText('© 2026 JackF007');
   await expect(page.getByRole('link', { name: 'Report a problem' })).toHaveAttribute('href', /github\.com\/JackF007\/taBello\/issues\/new\/choose/);
+  await expect(page.getByRole('link', { name: 'How it works' })).toHaveAttribute('href', /github\.com\/JackF007\/taBello\/blob\/main\/docs\//);
   await expect(page.getByRole('button', { name: 'Show the log' })).toBeVisible();
   const updates = page.getByRole('button', { name: /Check for updates/ });
   await expect(updates).toHaveText('Check for updates: on');
@@ -474,4 +491,38 @@ test('offers a way to report problems and to turn the update check off', async (
   await expect(updates).toHaveText('Check for updates: on');
   await music.click();
   await expect(page.locator('html')).toHaveAttribute('data-music', 'playing');
+});
+
+test('shows a tour of each page, once, and again on request', async () => {
+  await page.getByRole('link', { name: 'Transcribe', exact: true }).click();
+  await expect(page.getByTestId('tour')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show the tips again' }).click();
+  const tour = page.getByRole('dialog');
+  await expect(tour).toContainText('Pick your instrument');
+  await expect(tour).toContainText('1 of 5');
+  // While it is open, the page waits: keys go to the tour.
+  await page.keyboard.press('ArrowRight');
+  await expect(tour).toContainText('How much to write');
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(tour).toContainText('Pick your instrument');
+  for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Next' }).click();
+  await expect(tour).toContainText('Or try a sample');
+  await page.getByRole('button', { name: 'Got it' }).click();
+  await expect(page.getByTestId('tour')).toHaveCount(0);
+
+  // A project's own tour, the first time one opens; skipped here.
+  await page.getByRole('button', { name: 'Try Greensleeves' }).click();
+  await page.waitForURL(/#\/project\//, { timeout: 60_000 });
+  await expect(tour).toContainText('What TaBello heard', { timeout: 15_000 });
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('tour')).toHaveCount(0);
+
+  // Seen: neither comes back.
+  await page.getByRole('link', { name: 'Transcribe', exact: true }).click();
+  await page.getByRole('link', { name: 'Library' }).first().click();
+  await page.getByRole('link', { name: /^Open Greensleeves/ }).first().click();
+  await page.waitForURL(/#\/project\//);
+  await expect(page.getByRole('heading', { level: 1, name: 'Greensleeves' })).toBeVisible();
+  await page.waitForTimeout(1_500);
+  await expect(page.getByTestId('tour')).toHaveCount(0);
 });

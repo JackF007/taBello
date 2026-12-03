@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowLeft, Check, ChevronDown, Download, History, Keyboard, Loader2, Minus, Pencil, Plus, PlusCircle, Printer, Redo2, Sparkles, Timer, Trash2, Undo2, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Download, History, Keyboard, Loader2, Minus, Pencil, Plus, PlusCircle, Redo2, Sparkles, Timer, Trash2, Undo2, X } from 'lucide-react';
 import InstrumentIcon from '@/components/InstrumentIcon';
 import NoteValueIcon from '@/components/NoteValueIcon';
-import ScoreView, { type NoteDrag, type ScoreViewHandle } from '@/components/ScoreView';
+import ScoreView, { type NoteDrag } from '@/components/ScoreView';
+import Tour, { type TourStep } from '@/components/Tour';
 import SwitchPartDialog from '@/components/SwitchPartDialog';
 import {
   AlertDialog,
@@ -45,15 +46,47 @@ import { toGuitarPro } from '@/lib/music/guitarPro';
 import { clickBarPhase, clickGrid, detectTempoChanges } from '@/lib/music/tempo';
 import { alphaTexPitch, detectKey, detectMeter, estimateTempo, makeKey } from '@/lib/music/theory';
 import { isOverlayOpen } from '@/lib/overlay';
+import { scoreToPdf } from '@/lib/printScore';
+import { useTour } from '@/lib/useTour';
 import { MAX_TRANSPOSE, projectMediaUrl, type PartId, type ExportFormat, type HandVision, type NoteEvent, type Project, type ProjectSettings } from '../../../shared/ipc';
 import { assessNotes } from '../../../shared/music-signal';
 import { getTuning, INSTRUMENTS, MAX_CAPO, samePart, type InstrumentId } from '../../../shared/instruments';
 import { METERS, type MeterId } from '../../../shared/meters';
 
 const EXPORTS: { format: ExportFormat; label: string; use: string }[] = [
+  { format: 'pdf', label: 'PDF (.pdf)', use: 'Notation and tab to print, or to read on a tablet' },
   { format: 'gp', label: 'Guitar Pro 7 (.gp)', use: 'Tab and notation for Guitar Pro, TuxGuitar or MuseScore' },
   { format: 'midi', label: 'MIDI (.mid)', use: 'The notes for a DAW or a notation program' },
   { format: 'alphatex', label: 'alphaTex (.alphatex)', use: 'The score as text, to edit by hand' },
+];
+
+const PROJECT_TOUR: TourStep[] = [
+  {
+    target: 'chips',
+    title: 'What TaBello heard',
+    body: 'Instrument, part, tuning, capo, time signature, tempo and key. ✦ marks what was detected: click a chip only if a guess is wrong.',
+  },
+  {
+    target: 'player',
+    title: 'Play and practise',
+    body: 'Play the transcription, or switch to Original to hear the recording with the score following it. Loop a passage, slow it down, add a count-in.',
+  },
+  {
+    target: 'neck',
+    title: 'The neck',
+    body: 'Each note lights up where it is played. With a note selected, the other places it can be played are circled: click one to move it there.',
+  },
+  {
+    target: 'edit',
+    title: 'Fix a note',
+    body: 'Click a note to hear it. Drag it on the staff to change the note, on the tab to change string, sideways to move it in time. Arrow keys work too, and ? lists every shortcut.',
+  },
+  {
+    target: 'versions',
+    title: 'Save versions',
+    body: 'Edits stay a draft until you save a version (Ctrl+S). Go back to any version, or to the notes as detected, from here.',
+  },
+  { target: 'export', title: 'Export', body: 'A PDF to print, Guitar Pro, MIDI or alphaTex: the version on screen, as it is.' },
 ];
 
 const SHORTCUTS: [keys: string, action: string][] = [
@@ -161,6 +194,7 @@ const stringName = (string: number, count: number) => STRING_NAMES[count - 1 - s
 const SLOT_NAMES: Record<string, string> = { '0.25': 'sixteenth', '0.5': 'eighth', '1': 'quarter' };
 
 const ProjectEditor = ({ project }: { project: Project }) => {
+  const tour = useTour('project');
   const [title, setTitle] = useState(project.title);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(project.title);
@@ -190,7 +224,6 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   const [otherPart, setOtherPart] = useState<InstrumentId | null>(null);
   const [media, setMedia] = useState<HTMLMediaElement | null>(null);
   const [mediaError, setMediaError] = useState(false);
-  const scoreRef = useRef<ScoreViewHandle>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const saveTimer = useRef<number>();
@@ -677,7 +710,8 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   const exportAs = async (format: ExportFormat) => {
     try {
       const data =
-        format === 'midi' ? toMidi(part.notes, { title, bpm: bpm * meter.quartersPerBeat, instrument }, arrangement)
+        format === 'pdf' ? await scoreToPdf(tex)
+        : format === 'midi' ? toMidi(part.notes, { title, bpm: bpm * meter.quartersPerBeat, instrument }, arrangement)
         : format === 'gp' ? toGuitarPro(tex)
         : new TextEncoder().encode(tex);
       // The file is named after the version exported (what is on screen).
@@ -749,7 +783,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" className="mt-7 h-11 rounded-full px-4" aria-label="Versions" title="The versions of the notes you saved">
+            <Button variant="outline" className="mt-7 h-11 rounded-full px-4" aria-label="Versions" title="The versions of the notes you saved" data-tour="versions">
               <History className="h-4 w-4 mr-2" aria-hidden />
               <span data-testid="version-name">{versionName}</span>
               {unsaved && (
@@ -822,7 +856,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         </AlertDialog>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button className="btn-fire mt-7 h-11 rounded-full px-6">
+            <Button className="btn-fire mt-7 h-11 rounded-full px-6" data-tour="export">
               <Download className="h-4 w-4 mr-2" /> Export
             </Button>
           </DropdownMenuTrigger>
@@ -837,18 +871,11 @@ const ProjectEditor = ({ project }: { project: Project }) => {
                 <span className="text-xs text-muted-foreground">{use}</span>
               </DropdownMenuItem>
             ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => scoreRef.current?.print()} className="flex-col items-start gap-0.5 py-2">
-              <span className="flex items-center gap-1.5 font-medium">
-                <Printer className="h-3.5 w-3.5" aria-hidden /> Print / Save as PDF…
-              </span>
-              <span className="text-xs text-muted-foreground">Print sheet music &amp; tab or save a PDF for tablets</span>
-            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 animate-rise-in [animation-delay:80ms]" aria-label="What is written">
+      <div className="flex flex-wrap items-center gap-2 animate-rise-in [animation-delay:80ms]" aria-label="What is written" data-tour="chips">
         <Select
           value={settings.instrument}
           onValueChange={(value) => {
@@ -1123,7 +1150,6 @@ const ProjectEditor = ({ project }: { project: Project }) => {
       )}
 
       <ScoreView
-        ref={scoreRef}
         tex={tex}
         // The recording cannot follow a transposed part (or an unplayable codec).
         media={transpose || mediaError ? null : media}
@@ -1307,6 +1333,8 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         {arrangement.droppedNotes > 1 &&
           `${arrangement.droppedNotes} notes were left out because they could not be played together on this instrument.`}
       </p>
+
+      <Tour steps={PROJECT_TOUR} open={tour.open} onClose={tour.close} />
     </div>
   );
 };

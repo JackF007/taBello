@@ -19,19 +19,25 @@ describe('preferences', () => {
     expect(await readPreferences(path.join(dir, 'none'))).toEqual(DEFAULT_PREFERENCES);
     writeFileSync(path.join(dir, 'preferences.json'), '{ not json');
     expect(await readPreferences(dir)).toEqual(DEFAULT_PREFERENCES);
-    await writePreferences(dir, { checkForUpdates: false, music: true, musicVolume: 0.2 });
-    expect(await readPreferences(dir)).toEqual({ checkForUpdates: false, music: true, musicVolume: 0.2 });
+    await writePreferences(dir, { checkForUpdates: false, music: true, musicVolume: 0.2, toursSeen: ['home'] });
+    expect(await readPreferences(dir)).toEqual({ checkForUpdates: false, music: true, musicVolume: 0.2, toursSeen: ['home'] });
     // A preference added later keeps its default in an older file.
     writeFileSync(path.join(dir, 'preferences.json'), '{"checkForUpdates": false}');
-    expect(await readPreferences(dir)).toEqual({ checkForUpdates: false, music: true, musicVolume: 0.35 });
+    expect(await readPreferences(dir)).toEqual({ checkForUpdates: false, music: true, musicVolume: 0.35, toursSeen: [] });
+    // Unknown tours are not kept.
+    writeFileSync(path.join(dir, 'preferences.json'), '{"toursSeen": ["home", "elsewhere"]}');
+    expect((await readPreferences(dir)).toursSeen).toEqual([]);
   });
 
   it('accepts only known preferences from the window', () => {
-    expect(isPreferences({ checkForUpdates: false, music: false, musicVolume: 0.5 })).toBe(true);
-    expect(isPreferences({ checkForUpdates: false, music: true })).toBe(false);
-    expect(isPreferences({ checkForUpdates: 'no', music: true, musicVolume: 0.5 })).toBe(false);
-    expect(isPreferences({ checkForUpdates: true, music: true, musicVolume: 1.5 })).toBe(false);
-    expect(isPreferences({ checkForUpdates: true, music: true, musicVolume: 0.5, extra: 1 })).toBe(false);
+    const valid = { checkForUpdates: false, music: false, musicVolume: 0.5, toursSeen: ['home', 'project'] };
+    expect(isPreferences(valid)).toBe(true);
+    expect(isPreferences({ checkForUpdates: false, music: true, musicVolume: 0.5 })).toBe(false);
+    expect(isPreferences({ ...valid, checkForUpdates: 'no' })).toBe(false);
+    expect(isPreferences({ ...valid, musicVolume: 1.5 })).toBe(false);
+    expect(isPreferences({ ...valid, toursSeen: ['home', '../x'] })).toBe(false);
+    expect(isPreferences({ ...valid, toursSeen: 'home' })).toBe(false);
+    expect(isPreferences({ ...valid, extra: 1 })).toBe(false);
     expect(isPreferences(null)).toBe(false);
   });
 });

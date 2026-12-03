@@ -26,6 +26,7 @@ export const IpcChannels = {
   loadNoteVersion: 'projects:load-version',
   deleteProject: 'projects:delete',
   exportFile: 'export:save-file',
+  printScorePdf: 'export:print-pdf',
   separationModelStatus: 'separation:status',
   downloadSeparationModel: 'separation:download',
   cancelSeparationModelDownload: 'separation:cancel-download',
@@ -59,10 +60,19 @@ export interface Preferences {
   music: boolean;
   /** Volume of the menu music (0..1). */
   musicVolume: number;
+  /** The guided tours already shown (each once, until asked for again). */
+  toursSeen: TourId[];
 }
+
+/** The guided tours: of the start page, and of a project. */
+export const TOUR_IDS = ['home', 'project'] as const;
+export type TourId = (typeof TOUR_IDS)[number];
 
 /** Where to report a problem (GitHub's issue forms: bug, wrong transcription). */
 export const REPORT_URL = 'https://github.com/JackF007/taBello/issues/new/choose';
+
+/** How TaBello works, for the technically curious (docs/ in the repository). */
+export const DOCS_URL = 'https://github.com/JackF007/taBello/blob/main/docs/how-it-works.md';
 
 /** Extensions offered in the file picker. FFmpeg can decode far more, this list only drives the picker. */
 export const MEDIA_EXTENSIONS = [
@@ -244,7 +254,7 @@ export const MAX_VERSIONS = 200;
 /** Upper bound on the notes a project can hold (a 15-minute recording yields a few thousand). */
 export const MAX_NOTES = 50_000;
 
-export type ExportFormat = 'midi' | 'gp' | 'alphatex';
+export type ExportFormat = 'pdf' | 'midi' | 'gp' | 'alphatex';
 
 export interface ExportRequest {
   format: ExportFormat;
@@ -303,6 +313,8 @@ export interface TabelloApi {
   deleteProject(id: string): Promise<IpcResult<void>>;
   /** Shows a save dialog and writes the data. Resolves to the saved path, or null if cancelled. */
   exportFile(request: ExportRequest): Promise<IpcResult<string | null>>;
+  /** Prints the score laid out for printing in the page (#score-print) to a PDF document. */
+  printScorePdf(): Promise<IpcResult<Uint8Array>>;
   getSeparationModel(): Promise<SeparationModelStatus>;
   /** Downloads the separation model (about 100 MB), or waits for the download already running. */
   downloadSeparationModel(): Promise<IpcResult<SeparationModelStatus>>;

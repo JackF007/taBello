@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlphaTabApi, LayoutMode, LogLevel, model, NotationElement, PlayerMode, ScrollMode, synth } from '@coderline/alphatab';
 import { AudioLines, Guitar, Hourglass, Loader2, Pause, Play, Repeat, Square, Timer, X, ZoomIn } from 'lucide-react';
 import Equalizer from '@/components/Equalizer';
@@ -12,10 +12,6 @@ import { formatDuration } from '@/lib/format';
 import type { NoteLocation } from '@/lib/music/edit';
 import { createMediaHandler, mediaTimeToScore } from '@/lib/playAlong';
 import { isOverlayOpen } from '@/lib/overlay';
-
-export interface ScoreViewHandle {
-  print: () => void;
-}
 
 interface ScoreViewProps {
   /** alphaTex source of the score to render. */
@@ -140,8 +136,7 @@ interface Box {
  * Renders notation and tablature with alphaTab and plays it back, either with the bundled soundfont
  * or by following the original recording (cursor in sync, same speed and loop controls).
  */
-const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
-  ({ tex, media = null, mediaOffset = 0, onNoteClick, selected = null, onNoteDrag, dragLabel, previewKey, editKey, neck, controls, toolbar }, ref) => {
+const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected = null, onNoteDrag, dragLabel, previewKey, editKey, neck, controls, toolbar }: ScoreViewProps) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickyRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -177,10 +172,6 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
   const lensRef = useRef<typeof lens>(null);
   const [target, setTarget] = useState<Box | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-
-  useImperativeHandle(ref, () => ({
-    print: () => apiRef.current?.print(),
-  }));
 
   // Reset source back to synth when original media becomes unavailable (e.g. while transposed).
   useEffect(() => {
@@ -712,7 +703,7 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
       {/* The player's controls, the selected note and the neck stay in sight under the app's header,
           while the score scrolls with the page under them. */}
       <div ref={stickyRef} className="sticky top-[var(--header-h,57px)] z-30 bg-card/95 backdrop-blur-md">
-      <div className="flex flex-wrap items-center gap-1.5 border-b px-3 py-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 border-b px-3 py-1.5" data-tour="player">
         <Button
           onClick={() => apiRef.current?.playPause()}
           disabled={!isPlayerReady}
@@ -889,9 +880,9 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
         </div>
       )}
 
-      {toolbar && <div className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">{toolbar}</div>}
+      {toolbar && <div className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5" data-tour="edit">{toolbar}</div>}
       {neck && showNeck && (
-        <div className="border-b bg-[#0d0c1b] px-3 py-1">
+        <div className="border-b bg-[#0d0c1b] px-3 py-1" data-tour="neck">
           <Fretboard
             strings={neck.strings}
             colors={STRING_COLORS}
@@ -1015,8 +1006,6 @@ const ScoreView = forwardRef<ScoreViewHandle, ScoreViewProps>(
       </div>
     </div>
   );
-});
-
-ScoreView.displayName = 'ScoreView';
+};
 
 export default ScoreView;

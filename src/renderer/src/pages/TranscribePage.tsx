@@ -6,6 +6,7 @@ import AboutAi from '@/components/AboutAi';
 import InstrumentPicker from '@/components/InstrumentPicker';
 import IsolateControl from '@/components/IsolateControl';
 import SampleTracks from '@/components/SampleTracks';
+import Tour, { type TourStep } from '@/components/Tour';
 import NoteHighway from '@/components/NoteHighway';
 import UploadSection from '@/components/UploadSection';
 import { Button } from '@/components/ui/button';
@@ -16,6 +17,7 @@ import { useMenuMusic } from '@/lib/menuMusic';
 import { ISOLATE_STAGES, overallPercent, STAGES } from '@/lib/progress';
 import { useSeparationModel } from '@/lib/separationModel';
 import { cn } from '@/lib/utils';
+import { useTour } from '@/lib/useTour';
 import type { IpcResult, ProjectSummary, Sensitivity, TranscriptionProgress } from '../../../shared/ipc';
 import { INSTRUMENTS, type InstrumentId } from '../../../shared/instruments';
 import type { Sample } from '../../../shared/samples';
@@ -31,6 +33,14 @@ const SENSITIVITY_HINTS: Record<Sensitivity, string> = {
   normal: 'Good balance of note accuracy and clean tablature for most recordings.',
   high: 'Picks up soft or distant notes (recommended for quiet fingerstyle or acoustic demos).',
 };
+
+const HOME_TOUR: TourStep[] = [
+  { target: 'instrument', title: 'Pick your instrument', body: 'Guitar, bass or ukulele: the tab is written for its neck, its tunings and its range.' },
+  { target: 'sensitivity', title: 'How much to write', body: 'Strict keeps only the notes TaBello is sure of; Sensitive also catches quiet ones. Balanced suits most recordings.' },
+  { target: 'isolate', title: 'Playing with a band?', body: 'Turn on Isolate to take your instrument out of the mix first. It downloads a model once and takes about as long as the song.' },
+  { target: 'drop', title: 'Drop a recording', body: 'Audio or video, up to 15 minutes. Everything happens on your computer: nothing is uploaded.' },
+  { target: 'samples', title: 'Or try a sample', body: 'Public-domain pieces to see what TaBello writes before using your own recordings.' },
+];
 
 const TranscribePage = () => {
   const [instrument, setInstrument] = useState<InstrumentId>('guitar');
@@ -84,6 +94,7 @@ const TranscribePage = () => {
   };
 
   const busy = progress !== null;
+  const tour = useTour('home');
   const stages = source?.isolate ? ISOLATE_STAGES : STAGES;
   const currentStage = stages.findIndex((s) => s.stage === progress?.stage);
   const percent = progress ? overallPercent(stages, progress) : 0;
@@ -109,12 +120,12 @@ const TranscribePage = () => {
       </section>
 
       <section className="panel p-6 space-y-6 animate-rise-in [animation-delay:120ms]">
-        <div>
+        <div data-tour="instrument">
           <h2 className="text-sm uppercase tracking-widest text-muted-foreground mb-3">1 · Pick your instrument</h2>
           <InstrumentPicker value={instrument} onChange={setInstrument} disabled={busy} />
         </div>
 
-        <div className="space-y-1.5">
+        <div className="space-y-1.5" data-tour="sensitivity">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-sm uppercase tracking-widest text-muted-foreground">Sensitivity</span>
             <ToggleGroup
@@ -139,14 +150,16 @@ const TranscribePage = () => {
           <p className="text-xs text-muted-foreground">{SENSITIVITY_HINTS[sensitivity]}</p>
         </div>
 
-        <IsolateControl
-          instrumentName={INSTRUMENTS[instrument].name.toLowerCase()}
-          checked={isolate}
-          onCheckedChange={setIsolate}
-          disabled={busy}
-        />
+        <div data-tour="isolate">
+          <IsolateControl
+            instrumentName={INSTRUMENTS[instrument].name.toLowerCase()}
+            checked={isolate}
+            onCheckedChange={setIsolate}
+            disabled={busy}
+          />
+        </div>
 
-        <div>
+        <div data-tour="drop">
           <h2 className="text-sm uppercase tracking-widest text-muted-foreground mb-3">2 · Drop your {INSTRUMENTS[instrument].name.toLowerCase()} recording</h2>
           {busy ? (
             <div className="rounded-2xl border bg-background/60 p-6" aria-live="polite">
@@ -212,7 +225,7 @@ const TranscribePage = () => {
         )}
       </section>
 
-      <section className="panel p-6 mt-10 animate-rise-in [animation-delay:200ms]" aria-labelledby="samples-heading">
+      <section className="panel p-6 mt-10 animate-rise-in [animation-delay:200ms]" aria-labelledby="samples-heading" data-tour="samples">
         <h2 id="samples-heading" className="text-sm uppercase tracking-widest text-muted-foreground mb-1">
           No recording at hand? Try a sample
         </h2>
@@ -221,6 +234,8 @@ const TranscribePage = () => {
         </p>
         <SampleTracks onTry={trySample} disabled={busy} instrument={instrument} />
       </section>
+
+      <Tour steps={HOME_TOUR} open={tour.open && !busy} onClose={tour.close} />
     </div>
   );
 };
