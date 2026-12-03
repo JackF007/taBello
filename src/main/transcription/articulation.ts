@@ -289,11 +289,12 @@ const UNDER_SECONDS = 0.1;
 export function hammersFromBends(notes: NoteEvent[]): NoteEvent[] {
   const result: NoteEvent[] = [];
   for (const note of notes) {
-    // Only split in fingerstyle contexts where a clearly lower bass note rings underneath
-    // (preserving blues/rock oblique bends where a higher or nearby string rings).
-    const accompanied = notes.some(
-      (o) => o !== note && o.pitch <= note.pitch - 5 && o.start <= note.start + 0.05 && o.start + o.duration >= note.start + UNDER_SECONDS,
+    // Split in fingerstyle/chordal contexts (a lower bass/chord note or 2+ chord tones ringing),
+    // while preserving blues/rock oblique bends where a single higher stationary string rings.
+    const ringing = notes.filter(
+      (o) => o !== note && o.pitch !== note.pitch && o.start <= note.start + 0.05 && o.start + o.duration >= note.start + UNDER_SECONDS,
     );
+    const accompanied = ringing.some((o) => o.pitch < note.pitch) || ringing.length >= 2;
     if (!note.bend || note.bend < 1.5 || note.release || !accompanied || note.duration < 0.12) {
       result.push(note);
       continue;

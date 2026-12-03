@@ -322,9 +322,9 @@ export function dropPreEchoes(notes: NoteEvent[]): NoteEvent[] {
 export function alignInferredOnsets(notes: NoteEvent[]): NoteEvent[] {
   const strong = notes.filter((n) => (n.onset ?? 1) >= 0.6).sort((a, b) => a.start - b.start);
   return notes.map((note) => {
-    if (note.onset === undefined || note.onset >= 0.4 || (note.attack !== undefined && note.attack >= 0.25)) return note;
+    if (note.onset === undefined || note.onset >= 0.4) return note;
     // The latest clearly attacked note before this one, and the chord it belongs to.
-    const before = strong.filter((s) => s.start <= note.start - 0.03 && s.start >= note.start - 0.15);
+    const before = strong.filter((s) => s.start <= note.start - 0.03 && s.start >= note.start - 0.3);
     const last = before.at(-1);
     if (!last) return note;
     const chord = before.filter((s) => last.start - s.start <= 0.06);
@@ -468,8 +468,8 @@ export async function detectNotes(recording: Float32Array, options: DetectNotesO
     const struck: { event: (typeof events)[number]; frame: number }[] = [];
     for (const ringing of events) {
       if (restrikes.has(ringing) || ringing.pitchMidi === hit.pitchMidi || ringing.startFrame > t - FAST_NOTE_FRAMES || ringing.startFrame + ringing.durationFrames < t + 4) continue;
-      // Struck as part of an earlier chord (not an isolated ringing bass).
-      const together = events.some((e) => e !== ringing && e.startFrame < t && Math.abs(e.startFrame - ringing.startFrame) <= STRUM_FRAMES);
+      // Struck together with this string before (a note of the same pitch within a strum's spread).
+      const together = events.some((e) => e.pitchMidi === hit.pitchMidi && e.startFrame < t && Math.abs(e.startFrame - ringing.startFrame) <= STRUM_FRAMES);
       if (!together) continue;
       const pitch = ringing.pitchMidi - 21;
       let frame = -1;
@@ -512,9 +512,8 @@ export async function detectNotes(recording: Float32Array, options: DetectNotesO
       return event;
     })
     .sort((a, b) => a.start - b.start || a.pitch - b.pitch);
-  // Overtones are checked again once the notes they belong to have their full length;
-  // mergeBends runs before alignInferredOnsets so bent arrivals are not pulled onto an earlier chord.
-  return dropStrayNotes(hammersFromBends(alignInferredOnsets(mergeBends(removeHarmonics(mergeRetriggeredNotes(dropPreEchoes(removeHarmonics(notes)), repicked)))))).sort(
+  // Overtones are checked again once the notes they belong to have their full length.
+  return dropStrayNotes(hammersFromBends(mergeBends(alignInferredOnsets(removeHarmonics(mergeRetriggeredNotes(dropPreEchoes(removeHarmonics(notes)), repicked)))))).sort(
     (a, b) => a.start - b.start || a.pitch - b.pitch,
   );
 }
