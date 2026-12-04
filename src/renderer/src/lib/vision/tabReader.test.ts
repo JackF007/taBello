@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import { GLYPH_TEMPLATES } from './tabGlyphs';
+import { GLYPH_SIZE, readTabFrame, type RgbaImage, type TabFrame } from './tabReader';
+import { followTab } from './tabTimeline';
+
+/**
+ * Draws a tab like a lesson video shows one: six lines on paper, bar lines, numbers on the strings
+ * (from the reader's own glyphs, scaled), stems down to the rhythm, a tinted bar being played.
+ */
+function drawTab(bars: { line: number; fret: number | 'X'; at: number }[][], highlighted: number | null, width = 960, height = 220): RgbaImage {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const spacing = 18;
+  const top = 60;
+  const left = 40;
+  const right = width - 20;
+  const set = (x: number, y: number, v: number, tint = false) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return;
+    const i = (y * width + x) * 4;
+    data[i] = v;
+    data[i + 1] = tint && v > 200 ? v - 12 : v;
+    data[i + 2] = tint && v > 200 ? v - 40 : v;
+    data[i + 3] = 255;
+  };
+  const barWidth = (right - left) / bars.length;
+  const tinted = (x: number) => highlighted !== null && x > left + highlighted * barWidth && x < left + (highlighted + 1) * barWidth;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) set(x, y, 245, y > top - 15 && y < top + 5 * spacing + 15 && tinted(x));
+  for (let l = 0; l < 6; l++) for (let x = left; x <= right; x++) set(x, top + l * spacing, 150, tinted(x));
+  for (let b = 0; b <= bars.length; b++) for (let y = top; y <= top + 5 * spacing; y++) set(Math.round(left + b * barWidth), y, 60);
+  const glyph = (char: string) => GLYPH_TEMPLATES.find((t) => t.char === char)!;
+  bars.forEach((notes, b) => {
+    for (const { line, fret, at } of notes) {
+      const text = String(fret);
+      const cx = Math.round(left + (b + at) * barWidth);
+      const cy = top + line * spacing;
+      const h = 13;
+      const chars = [...text].map(glyph);
+      const widths = chars.map((c) => Math.round(c.aspect * h));
+      let x0 = cx - Math.round((widths.reduce((a, w) => a + w + 1, 0) - 1) / 2);
+      // The paper behind the number hides its line.
+      for (let y = cy - 8; y <= cy + 8; y++) for (let x = x0 - 2; x <= x0 + widths.reduce((a, w) => a + w + 1, 0); x++) set(x, y, 245, tinted(x));
+      chars.forEach((c, k) => {
+        // The template is a zero-mean vector: its positive values are the ink.
+        const max = Math.max(...c.data);
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < widths[k]; x++) {
+            const tx = Math.floor((x / widths[k]) * c.aspect * (GLYPH_SIZE - 2) + (GLYPH_SIZE - c.aspect * (GLYPH_SIZE - 2)) / 2);
+            const ty = Math.floor((y / h) * (GLYPH_SIZE - 2) + 1);
+            const v = c.data[ty * GLYPH_SIZE + tx];
+            if (v > max * 0.25) set(x0 + x, cy - Math.floor(h / 2) + y, 20);
+          }
+        }
+        x0 += widths[k] + 1;
+      });
+      // A stem from the lowest number down to the rhythm under the staff.
+      for (let y = cy + 9; y < top + 5 * spacing + 30; y++) set(cx, y, 90);
+    }
+  });
+  return { width, height, data };
+}
+
+const columnsOf = (frame: TabFrame) => frame.numbers.map((n) => `${n.line}:${n.fret ?? 'x'}`).sort();
+
+describe('readTabFrame', () => {
+  const bars = [
+    [
+      { line: 0, fret: 1, at: 0.2 },
+      { line: 2, fret: 3, at: 0.2 },
+      { line: 3, fret: 0, at: 0.2 },
+      { line: 1, fret: 5, at: 0.6 },
+    ],
+    [
+      { line: 5, fret: 3, at: 0.25 },
+      { line: 4, fret: 12, at: 0.6 },
+    ],
+    [
+      { line: 2, fret: 'X' as const, at: 0.3 },
+      { line: 3, fret: 7, at: 0.7 },
+    ],
+  ];
+
+  it('finds the lines, the bars and the numbers on each string', () => {
+    const frame = readTabFrame(drawTab(bars, null))!;
+    expect(frame).not.toBeNull();
+    expect(frame.staff.lines.map(Math.round)).toEqual([60, 78, 96, 114, 132, 150]);
+    expect(frame.bars).toHaveLength(4);
+    expect(columnsOf(frame)).toEqual(['0:1', '1:5', '2:3', '2:x', '3:0', '3:7', '4:12', '5:3']);
+    expect(frame.highlight).toBeNull();
+  });
+
+  it('finds the bar being played', () => {
+    const frame = readTabFrame(drawTab(bars, 1))!;
+    const [from, to] = frame.highlight!;
+    expect(from).toBeGreaterThan(frame.bars[1] - 3);
+    expect(to).toBeLessThan(frame.bars[2] + 3);
+  });
+
+  it('finds no tab in a picture without one', () => {
+    const blank: RgbaImage = { width: 320, height: 200, data: new Uint8ClampedArray(320 * 200 * 4).fill(120) };
+    expect(readTabFrame(blank)).toBeNull();
+  });
+});
+
+describe('followTab', () => {
+  it('times each bar by when it lit up, and joins its readings', () => {
+    const bars = [0, 1, 2, 3, 4].map((b) => [{ line: 1, fret: b + 1, at: 0.4 }, { line: 4, fret: 2, at: 0.7 }]);
+    // Two seconds a bar, a frame every half second.
+    const samples = Array.from({ length: 20 }, (_, k) => ({ time: k * 0.5, frame: readTabFrame(drawTab(bars, Math.min(4, Math.floor(k / 4)))) }));
+    const tab = followTab(samples, 6)!;
+    expect(tab.bars.map((b) => b.start)).toEqual([0, 2, 4, 6, 8]);
+    expect(tab.bars.slice(0, 4).every((b) => b.end - b.start === 2)).toBe(true);
+    expect(tab.bars.map((b) => b.columns.map((c) => c.notes.map((n) => n.fret).join()).join('|'))).toEqual(['1|2', '2|2', '3|2', '4|2', '5|2']);
+  });
+
+  it('finds nothing in a video without a highlighted tab', () => {
+    expect(followTab([{ time: 0, frame: null }, { time: 0.5, frame: null }], 6)).toBeNull();
+  });
+});
