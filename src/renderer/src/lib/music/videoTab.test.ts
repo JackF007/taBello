@@ -28,7 +28,7 @@ const tab: VideoTab = {
 describe('notesFromVideoTab', () => {
   // What the recording plays: the same notes, a little off the tab's grid, plus a bass under them
   // before the tab starts.
-  const heard = [heardNote(0.5, 40), heardNote(2.27, 50), heardNote(2.27, 58), heardNote(2.28, 60), heardNote(2.28, 65), heardNote(3.05, 62, 0.6), heardNote(3.46, 40), heardNote(5.05, 57)];
+  const heard = [heardNote(0.5, 40), heardNote(2.27, 50), heardNote(2.27, 58), heardNote(2.28, 60), heardNote(2.28, 65), heardNote(3.05, 62, 0.6), heardNote(3.66, 40), heardNote(5.05, 57)];
 
   it('writes the numbers on their strings, timed by the notes heard', () => {
     const result = notesFromVideoTab(tab, heard, STANDARD)!;
@@ -39,12 +39,12 @@ describe('notesFromVideoTab', () => {
       [2.27, 60, 4],
       [2.27, 65, 5],
       [3.05, 62, 4],
-      [3.46, 40, 0],
+      [3.66, 40, 0],
       [5.05, 57, 3],
     ]);
     // The B string rings until its next note; the tied low E holds on through the next bar.
     expect(fromTab[2].duration).toBeCloseTo(0.78, 2);
-    expect(fromTab[5].duration).toBeCloseTo(2.54, 2);
+    expect(fromTab[5].duration).toBeCloseTo(2.61, 2);
     // Velocity of the note heard; muted notes (X) are not written.
     expect(fromTab[4].velocity).toBe(0.6);
     expect(result.count).toBe(7);
@@ -57,14 +57,26 @@ describe('notesFromVideoTab', () => {
     const { clicks, barSeconds } = notesFromVideoTab(tab, heard, STANDARD)!;
     expect(barSeconds).toBe(2);
     expect(clicks.accents[0]).toBe(2.27);
-    // The next bar starts with its (held) note at 4.2: four even beats up to there.
-    expect(clicks.clicks.slice(0, 5)).toEqual([2.27, 2.752, 3.235, 3.718, 4.2]);
+    // The next bar has no note heard on its downbeat: it starts four beats on.
+    expect(clicks.clicks.slice(0, 5)).toEqual([2.27, 2.77, 3.27, 3.77, 4.27]);
     expect(clicks.period).toBe(0.5);
+  });
+
+  it('leaves no gap in the beats, so the bars stay the tab’s one for one', () => {
+    // A pause of three bars' time after the second bar (the video showed something else).
+    const paused: VideoTab = { ...tab, bars: [...tab.bars, { start: 12, end: 14, columns: [{ at: 0.1, notes: [{ line: 3, fret: 2, tied: false }] }] }] };
+    const { clicks } = notesFromVideoTab(paused, [], STANDARD)!;
+    const steps = clicks.clicks.slice(1).map((t, i) => t - clicks.clicks[i]);
+    expect(Math.max(...steps)).toBeLessThan(0.75);
+    // Two bars, three empty bars for the pause, then the last one: four beats each.
+    expect(clicks.accents).toEqual([2, 4, 6, 8, 10, 12]);
+    expect(clicks.clicks).toHaveLength(6 * 4);
   });
 
   it('places a column where the tab puts it when nothing is heard there', () => {
     const result = notesFromVideoTab(tab, [], STANDARD)!;
-    expect(result.notes[0]).toMatchObject({ start: 2.2, pitch: 50 });
+    // The first column, at the tab's margin, is on the downbeat: when the bar lit up.
+    expect(result.notes[0]).toMatchObject({ start: 2, pitch: 50 });
   });
 
   it('refuses a tab for another number of strings', () => {

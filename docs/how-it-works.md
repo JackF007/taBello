@@ -76,8 +76,10 @@ Frame after frame, the lit bars give when each bar starts and ends (`tabTimeline
 is recognised by where it is and what it holds, a bar split by the page scrolling is joined, and a
 bar repeated in place is split again. `lib/music/videoTab.ts` then writes the numbers on their
 strings and frets, moves each column onto the note heard at that moment, picks the tuning whose
-pitches match what is heard, and gives the bars as beats, as a metronome would. The project page
-offers it as a version of the notes, *Tab in the video*; the notes heard stay one click away.
+pitches match what is heard, and gives the bars as beats, as a metronome would, so that the bars
+written are the video's, one for one (a shorter bar, such as a 2/4 among bars of 4/4, is written at
+twice the tempo). The project page offers it as a version of the notes, *Tab in the video*; the
+notes heard stay one click away.
 
 ## 4. Writing (`src/renderer/src/lib/music/`)
 

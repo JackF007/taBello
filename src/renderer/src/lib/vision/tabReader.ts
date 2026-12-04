@@ -393,7 +393,7 @@ function readNumbers(ink: Float32Array, width: number, staff: TabStaff, bars: nu
       coreWidth(blob, width, lines[line]) < 0.25 * s &&
       blob.top <= (line > 0 ? halfway(line - 1) + 1 : lines[0] - 0.7 * s) &&
       blob.bottom >= (line < lines.length - 1 ? halfway(line) - 1 : lines[line] + 0.7 * s);
-    if (h < 0.4 * s || h > 1.15 * s || w > 1.1 * s || w < 0.2 * s || h / w < 0.75 || line < 0 || stem || blob.right < clefEnd) {
+    if (h < 0.6 * s || h > 1.15 * s || w > 1.1 * s || w < 0.2 * s || h / w < 0.75 || line < 0 || stem || blob.right < clefEnd) {
       if (h >= 0.3 * s) debug?.({ left: blob.left, right: blob.right, top: blob.top, bottom: blob.bottom, line, char: 'size', score: 0, kept: false });
       continue;
     }
