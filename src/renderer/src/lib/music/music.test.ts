@@ -365,6 +365,15 @@ describe('meters', () => {
     expect(parseAlphaTex(tex).masterBars[0].isAnacrusis).toBe(true);
   });
 
+  it('keeps the bars on a downbeat given as a time, whichever note comes first', () => {
+    // 120 BPM, bars from 0.5 s: with or without the first note, the bar lines stay put.
+    const notes = [0, 0.5, 1, 1.5, 2, 2.5].map((t, i) => note(t, 52 + i, 0.45));
+    for (const written of [notes, notes.slice(2)]) {
+      const { barTimes } = arrange(written, { ...options, downbeat: 0.5 });
+      expect(barTimes.some((t) => Math.abs(t - 2.5) < 1e-6)).toBe(true);
+    }
+  });
+
   it('maps score time back to the recording', () => {
     const notes = [note(0.75, 52, 0.4), note(1.25, 55, 0.4)];
     const arrangement = arrange(notes, { ...options, offset: 0.25 });

@@ -85,6 +85,11 @@ export interface ArrangeOptions {
   meter?: MeterId;
   /** Which beat (0-based, counted from the beat at or before the first note) is a downbeat. */
   barPhase?: number;
+  /**
+   * A time on a downbeat, in seconds; when set, barPhase is not used. Unlike barPhase it does not
+   * depend on which note comes first (notes edited, a part left out).
+   */
+  downbeat?: number;
   /** Write playing techniques (bends, slides, hammer-ons…) detected in the notes (default true). */
   techniques?: boolean;
   /** Write sustained basses of fingerstyle parts in a voice of their own (default true; 6+ strings). */
@@ -210,7 +215,8 @@ function quantize(notes: NoteEvent[], options: ArrangeOptions, meter: Meter, low
   const origin = anchorBeat(grid, earliest);
   const slotOf = (t: number) => Math.round((grid.toBeat(t) - origin) * meter.slotsPerBeat);
   // Bars start on the chosen downbeat; a pickup before it gets a bar of its own.
-  const phaseSlots = ((options.barPhase ?? 0) % meter.beatsPerBar) * meter.slotsPerBeat;
+  const phase = options.downbeat !== undefined ? Math.round(grid.toBeat(options.downbeat)) - origin : (options.barPhase ?? 0);
+  const phaseSlots = (((phase % meter.beatsPerBar) + meter.beatsPerBar) % meter.beatsPerBar) * meter.slotsPerBeat;
   const barOrigin = phaseSlots === 0 ? 0 : phaseSlots - slotsPerBar;
 
   const bySlot = new Map<number, Chord>();
@@ -953,7 +959,7 @@ function chordShare(notes: NoteEvent[]): number {
   return groups.filter((size) => size >= 3).length / groups.length;
 }
 
-type FingeringOptions = Omit<ArrangeOptions, 'capo' | 'meter' | 'barPhase'>;
+type FingeringOptions = Omit<ArrangeOptions, 'capo' | 'meter' | 'barPhase' | 'downbeat'>;
 
 /**
  * Suggests a capo position. A capo is used to play open chord shapes in another key, so it is only

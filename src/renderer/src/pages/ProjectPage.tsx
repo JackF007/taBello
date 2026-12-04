@@ -43,7 +43,7 @@ import { allNoteLocations, applyEdit, findNote, insertNote, locateSource, otherP
 import { toAlphaTex, toMidi } from '@/lib/music/export';
 import { partNotes } from '@/lib/music/parts';
 import { toGuitarPro } from '@/lib/music/guitarPro';
-import { clickBarPhase, clickGrid, detectTempoChanges } from '@/lib/music/tempo';
+import { anchorBeat, beatGrid, clickBarPhase, clickGrid, constantGrid, detectTempoChanges } from '@/lib/music/tempo';
 import { alphaTexPitch, detectKey, detectMeter, estimateTempo, makeKey } from '@/lib/music/theory';
 import { isOverlayOpen } from '@/lib/overlay';
 import { scoreToPdf } from '@/lib/printScore';
@@ -281,8 +281,14 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   const timing = useMemo(() => {
     // Downbeats found for the detected meter still apply to a chosen meter with as many beats per bar.
     const barPhase = METERS[detectedMeter.meter].beatsPerBar === meter.beatsPerBar ? detectedMeter.barPhase : 0;
-    return { bpm, offset: steadyMeter.offset, beats, meter: meterId, barPhase };
-  }, [bpm, steadyMeter, beats, detectedMeter, meter, meterId]);
+    // The phase counts from the first note heard; as a time, the bars stay where they are whichever
+    // note comes first in what is written (an edited version, the tab in the video, one part).
+    const grid = beats && beats.length >= 2 ? beatGrid(beats) : constantGrid(bpm, steadyMeter.offset);
+    let earliest = Infinity;
+    for (const n of detectionNotes) if (n.start < earliest) earliest = n.start;
+    const downbeat = earliest < Infinity ? grid.toTime(anchorBeat(grid, earliest) + barPhase) : undefined;
+    return { bpm, offset: steadyMeter.offset, beats, meter: meterId, barPhase, downbeat };
+  }, [bpm, steadyMeter, beats, detectedMeter, meter, meterId, detectionNotes]);
   const [tempoText, setTempoText] = useState(String(bpm));
   useEffect(() => setTempoText(String(bpm)), [bpm]);
 

@@ -56,6 +56,35 @@ function notesOf(columns: VideoTabColumn[]): Set<string> {
   return tokens;
 }
 
+/**
+ * What a bar holds according to most of its readings: the reading most like the others, keeping
+ * the numbers read in at least half of them (a tie or a stem is taken for a number now and then).
+ */
+function consensus(readings: VideoTabColumn[][]): VideoTabColumn[] {
+  if (readings.length <= 2) return readings.reduce((a, b) => (contentOf(b).size > contentOf(a).size ? b : a));
+  const contents = readings.map(contentOf);
+  let best = 0;
+  let bestScore = -1;
+  contents.forEach((content, i) => {
+    const score = contents.reduce((sum, other, j) => sum + (i === j ? 0 : similarity(content, other)), 0);
+    if (score > bestScore) [best, bestScore] = [i, score];
+  });
+  const support = (at: number, line: number, fret: number | null) =>
+    readings.filter((r) => r.some((c) => Math.abs(c.at - at) < 0.03 && c.notes.some((n) => n.line === line && n.fret === fret))).length;
+  return readings[best]
+    .map((column) => ({ at: column.at, notes: column.notes.filter((n) => 2 * support(column.at, n.line, n.fret) >= readings.length) }))
+    .filter((column) => column.notes.length > 0);
+}
+
+/** How much of the smaller set the larger one holds (a bar cut at the page's edge shows part of it). */
+function containment(a: Set<string>, b: Set<string>): number {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  if (small.size === 0) return 0;
+  let shared = 0;
+  for (const token of small) if (large.has(token)) shared++;
+  return shared / small.size;
+}
+
 function similarity(a: Set<string>, b: Set<string>): number {
   if (a.size === 0 && b.size === 0) return 1;
   let shared = 0;
@@ -68,6 +97,8 @@ interface Run {
   right: number;
   content: Set<string>;
   columns: VideoTabColumn[];
+  /** Every reading of the bar, one per frame it was lit in. */
+  readings: VideoTabColumn[][];
   start: number;
   last: number;
   count: number;
@@ -89,33 +120,44 @@ export function followTab(samples: TabSample[], strings: number): VideoTab | nul
     if (run && Math.abs(run.left - bar.left) <= tolerance && Math.abs(run.right - bar.right) <= tolerance && similarity(run.content, content) >= 0.5) {
       run.last = time;
       run.count++;
-      // The fullest reading of the bar wins (a number can be missed in one frame).
+      run.readings.push(bar.columns);
       if (content.size > run.content.size) [run.content, run.columns] = [content, bar.columns];
     } else {
-      runs.push({ left: bar.left, right: bar.right, content, columns: bar.columns, start: time, last: time, count: 1 });
+      runs.push({ left: bar.left, right: bar.right, content, columns: bar.columns, readings: [bar.columns], start: time, last: time, count: 1 });
     }
   }
   if (runs.length < 2) return null;
+  for (const run of runs) {
+    run.columns = consensus(run.readings);
+    run.content = contentOf(run.columns);
+  }
   // A bar ends when the next one lights up; the step between frames says how sure that is.
   const step = samples.length > 1 ? (samples[samples.length - 1].time - samples[0].time) / (samples.length - 1) : 0.5;
   let spans = runs.map((run, i) => {
     const next = runs[i + 1];
     return { run, end: next && next.start - run.last <= 2 * step + 1e-6 ? next.start : run.last + step };
   });
-  const lengths = spans.slice(0, -1).map(({ run, end }) => end - run.start).sort((a, b) => a - b);
+  // How long a bar usually lasts: of the bars lit for a while (a page turning flickers briefly).
+  const steady = spans.slice(0, -1).filter(({ run }) => run.count >= 3);
+  const lengths = (steady.length >= 3 ? steady : spans.slice(0, -1)).map(({ run, end }) => end - run.start).sort((a, b) => a - b);
   const typical = lengths[lengths.length >> 1] ?? 2;
-  // A page scrolling during a bar moves it on screen: the two pieces, together a bar long and
-  // holding much the same numbers, are one bar.
+  // A page scrolling during a bar moves it on screen, often cut at the page's edge: two pieces in a
+  // row, together about a bar long, one holding (mostly) numbers of the other, are one bar.
   const merged: typeof spans = [];
   for (const span of spans) {
     const before = merged[merged.length - 1];
-    if (
-      before &&
-      Math.abs(before.end - span.run.start) < 1e-6 &&
-      span.end - before.run.start <= 1.3 * typical &&
-      before.end - before.run.start < 0.8 * typical &&
-      similarity(notesOf(before.run.columns), notesOf(span.run.columns)) >= 0.5
-    ) {
+    const lengthBefore = before ? before.end - before.run.start : 0;
+    const lengthAfter = span.end - span.run.start;
+    const contiguous = before && Math.abs(before.end - span.run.start) < 1e-6;
+    const together = lengthBefore + lengthAfter;
+    // A piece shorter than any bar (the shortest, 2/4, is half a bar of 4/4) is always part of one.
+    const sliver = Math.min(lengthBefore, lengthAfter) < 0.4 * typical && together <= 1.6 * typical;
+    const cut =
+      together <= 1.35 * typical &&
+      Math.min(lengthBefore, lengthAfter) < 0.6 * typical &&
+      before !== undefined &&
+      containment(notesOf(before.run.columns), notesOf(span.run.columns)) >= 0.6;
+    if (before && contiguous && (sliver || cut)) {
       const fuller = span.run.content.size > before.run.content.size ? span.run : before.run;
       merged[merged.length - 1] = { run: { ...fuller, start: before.run.start, count: before.run.count + span.run.count }, end: span.end };
     } else {
@@ -129,7 +171,7 @@ export function followTab(samples: TabSample[], strings: number): VideoTab | nul
     // A flicker while the page turns is not a bar.
     if (length < Math.min(0.5 * typical, 1.5 * step) && run.count === 1) continue;
     // The same bar played again at the same place on the next page looks like one long bar.
-    const times = Math.max(1, Math.round(length / typical));
+    const times = length >= 1.75 * typical ? Math.round(length / typical) : 1;
     for (let k = 0; k < times; k++) {
       const start = run.start + (k * length) / times;
       bars.push({ start: Number(start.toFixed(3)), end: Number((start + length / times).toFixed(3)), columns: run.columns });

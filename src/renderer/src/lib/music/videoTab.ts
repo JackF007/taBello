@@ -1,7 +1,7 @@
 // The notes of the tab shown in a video. Its numbers say which string and fret, its bars when (each
 // lit up as it was played); each column is then moved onto the note heard at that moment, so it
 // starts exactly when it sounds. Outside the stretch the tab covers, the notes heard are kept.
-import type { ClickTrack, NoteEvent, VideoTab } from '../../../../shared/ipc';
+import type { ClickTrack, NoteEvent, VideoTab, VideoTabBar } from '../../../../shared/ipc';
 
 export interface TabNotes {
   /** The heard notes, with those of the tab in its stretch. */
@@ -43,63 +43,19 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     return out;
   };
 
-  interface Placed {
-    start: number;
-    pitch: number;
-    string: number;
-    velocity: number;
-    tied: boolean;
-  }
-  const placed: Placed[] = [];
-  // Where each bar starts: its first note when that is on the downbeat (timed by the recording),
-  // else when the bar lit up.
-  const barStarts: number[] = [];
-  for (const bar of tab.bars) {
-    const length = bar.end - bar.start;
-    const columns = bar.columns.filter((c) => c.notes.some((n) => n.fret !== null));
-    barStarts.push(bar.start);
-    columns.forEach((column, i) => {
-      const predicted = bar.start + column.at * length;
-      // Look around the column, but not as far as its neighbours.
-      const gaps = [i > 0 ? column.at - columns[i - 1].at : 1, i + 1 < columns.length ? columns[i + 1].at - column.at : 1].map((g) => g * length);
-      const window = Math.max(0.08, Math.min(0.35, 0.5 * Math.min(...gaps)));
-      const pitches = column.notes.filter((n) => n.fret !== null).map((n) => tuning[tuning.length - 1 - n.line] + n.fret!);
-      const candidates = near(predicted - window, predicted + window);
-      const closest = (list: NoteEvent[]) => list.reduce<NoteEvent | null>((best, n) => (!best || Math.abs(n.start - predicted) < Math.abs(best.start - predicted) ? n : best), null);
-      // The note heard with one of the column's pitches (or an octave off, as detection can be),
-      // else any note starting there, else where the tab puts it.
-      const match =
-        closest(candidates.filter((n) => pitches.some((p) => n.pitch === p || Math.abs(n.pitch - p) === 12))) ?? closest(candidates);
-      const start = match ? match.start : predicted;
-      if (i === 0 && column.at <= DOWNBEAT_AT) barStarts[barStarts.length - 1] = start;
-      for (const n of column.notes) {
-        if (n.fret === null) continue;
-        const string = tuning.length - 1 - n.line;
-        placed.push({ start, pitch: tuning[string] + n.fret, string, velocity: match?.velocity ?? 0.7, tied: n.tied });
-      }
-    });
-  }
-  placed.sort((a, b) => a.start - b.start || a.string - b.string);
-  const first = tab.bars[0].start;
-  const last = tab.bars[tab.bars.length - 1].end;
+  const closestTo = (list: NoteEvent[], time: number) =>
+    list.reduce<NoteEvent | null>((best, n) => (!best || Math.abs(n.start - time) < Math.abs(best.start - time) ? n : best), null);
+  const pitchesOf = (column: VideoTabBar['columns'][number]) =>
+    column.notes.filter((n) => n.fret !== null).map((n) => tuning[tuning.length - 1 - n.line] + n.fret!);
+  /** The note heard for a column around `time`: one of its pitches (or an octave off), else any. */
+  const heardFor = (column: VideoTabBar['columns'][number], time: number, window: number) => {
+    const pitches = pitchesOf(column);
+    const candidates = near(time - window, time + window);
+    return closestTo(candidates.filter((n) => pitches.some((p) => n.pitch === p || Math.abs(n.pitch - p) === 12)), time) ?? closestTo(candidates, time);
+  };
+  const playedColumns = (bar: VideoTabBar) => bar.columns.filter((c) => c.notes.some((n) => n.fret !== null));
+  const follows = (i: number) => i + 1 < tab.bars.length && Math.abs(tab.bars[i + 1].start - tab.bars[i].end) < 1e-3;
 
-  // Each note rings until the next one on its string; a tied number only holds the note before.
-  const notes: NoteEvent[] = [];
-  const ringing = new Map<number, NoteEvent>();
-  for (const p of placed) {
-    const before = ringing.get(p.string);
-    if (before) before.duration = Math.max(0.05, Math.min(MAX_RING, p.start - before.start));
-    if (p.tied && before && before.pitch === p.pitch) {
-      continue;
-    }
-    const note: NoteEvent = { start: Number(p.start.toFixed(3)), duration: 0, pitch: p.pitch, velocity: p.velocity, string: p.string };
-    notes.push(note);
-    ringing.set(p.string, note);
-  }
-  for (const note of ringing.values()) note.duration = Math.max(0.05, Math.min(MAX_RING, last - note.start));
-  for (const note of notes) note.duration = Number(note.duration.toFixed(3));
-
-  const outside = heard.filter((n) => n.start < first - 0.05 || n.start > last + 0.05);
   // A bar's length: over the longest run of bars following one another at the usual length, from
   // the first start to the last (each start is known only to a frame step either way).
   const lengths = tab.bars.map((b) => b.end - b.start).sort((a, b) => a - b);
@@ -108,26 +64,145 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
   let best: [number, number] = [0, 0];
   for (let i = 0; i < tab.bars.length; ) {
     let j = i;
-    while (j + 1 < tab.bars.length && usual(tab.bars[j]) && Math.abs(tab.bars[j + 1].start - tab.bars[j].end) < 1e-3) j++;
+    while (j + 1 < tab.bars.length && usual(tab.bars[j]) && follows(j)) j++;
     if (j - i > best[1] - best[0]) best = [i, j];
     i = j + 1;
   }
   const barSeconds = best[1] > best[0] ? (tab.bars[best[1]].start - tab.bars[best[0]].start) / (best[1] - best[0]) : median;
-  // The beats: each bar divided evenly, up to the next bar when it follows on.
+  const beat = barSeconds / beatsPerBar;
+
+  // Where each bar starts. When it lit up is known to a frame step only, so each start is
+  // estimated from its neighbours (the bars around it at their beats), and the bar's first note,
+  // when it is on the downbeat and heard close to that, gives it exactly.
+  const beatsIn = tab.bars.map((b) => Math.min(2 * beatsPerBar, Math.max(1, Math.round((b.end - b.start) / beat))));
+  const downbeats = tab.bars.map((bar) => {
+    const [first] = playedColumns(bar);
+    if (!first || first.at > DOWNBEAT_AT) return null;
+    return heardFor(first, bar.start + first.at * (bar.end - bar.start), 0.35)?.start ?? null;
+  });
+  const anchors = tab.bars.map((b, i) => downbeats[i] ?? b.start);
+  const position: number[] = [];
+  const chain: number[] = [];
+  tab.bars.forEach((_, i) => {
+    const linked = i > 0 && follows(i - 1);
+    chain.push(linked ? chain[i - 1] : i);
+    position.push(linked ? position[i - 1] + beatsIn[i - 1] : 0);
+  });
+  const starts = tab.bars.map((_, i) => {
+    const estimates: number[] = [];
+    for (let j = Math.max(0, i - 4); j <= Math.min(tab.bars.length - 1, i + 4); j++) {
+      if (chain[j] === chain[i]) estimates.push(anchors[j] + (position[i] - position[j]) * beat);
+    }
+    estimates.sort((a, b) => a - b);
+    const estimate = estimates[estimates.length >> 1];
+    const heard = downbeats[i];
+    return heard !== null && Math.abs(heard - estimate) <= 0.15 ? heard : estimate;
+  });
+  const ends = tab.bars.map((_, i) => (follows(i) ? starts[i + 1] : starts[i] + beatsIn[i] * beat));
+
+  // Where a column sits in its bar, as a share of the bar's time: tabs leave room before the first
+  // note (the same in every bar), so a column at that margin is on the downbeat.
+  const margins = tab.bars
+    .map((bar) => playedColumns(bar)[0]?.at)
+    .filter((at): at is number => at !== undefined && at <= DOWNBEAT_AT)
+    .sort((a, b) => a - b);
+  const margin = margins[margins.length >> 1] ?? 0;
+  const timeIn = (at: number) => Math.max(0, (at - margin) / (1 - margin));
+
+  interface Placed {
+    start: number;
+    pitch: number;
+    string: number;
+    velocity: number;
+    tied: boolean;
+  }
+  const placed: Placed[] = [];
+  tab.bars.forEach((bar, b) => {
+    const length = ends[b] - starts[b];
+    const columns = playedColumns(bar);
+    // First the columns heard (one of their pitches, close to where the tab puts them): they are
+    // timed exactly. Tabs space notes by their length only roughly, so the others are placed between
+    // the nearest columns heard (and the bar's start and end), in proportion to where they stand.
+    const heardAt = columns.map((column, i) => {
+      const predicted = starts[b] + timeIn(column.at) * length;
+      const gaps = [i > 0 ? column.at - columns[i - 1].at : 1, i + 1 < columns.length ? columns[i + 1].at - column.at : 1].map((g) => g * length);
+      const pitches = pitchesOf(column);
+      const window = Math.max(0.08, Math.min(0.3, 0.5 * Math.min(...gaps)));
+      return closestTo(near(predicted - window, predicted + window).filter((n) => pitches.some((p) => n.pitch === p || Math.abs(n.pitch - p) === 12)), predicted);
+    });
+    const anchors: { at: number; time: number }[] = [{ at: margin, time: starts[b] }];
+    columns.forEach((column, i) => {
+      const match = heardAt[i];
+      // In order only: a note heard out of order is another one.
+      if (match && match.start > anchors[anchors.length - 1].time + 0.02 && match.start < ends[b] - 0.02) anchors.push({ at: column.at, time: match.start });
+    });
+    anchors.push({ at: 1, time: ends[b] });
+    const timeOf = (at: number) => {
+      const k = anchors.findIndex((a) => a.at >= at);
+      if (k <= 0) return anchors[0].time;
+      const [lo, hi] = [anchors[k - 1], anchors[k]];
+      return lo.time + ((at - lo.at) / Math.max(1e-6, hi.at - lo.at)) * (hi.time - lo.time);
+    };
+    columns.forEach((column, i) => {
+      const match = heardAt[i];
+      const start = match && anchors.some((a) => a.time === match.start) ? match.start : timeOf(column.at);
+      for (const n of column.notes) {
+        if (n.fret === null) continue;
+        const string = tuning.length - 1 - n.line;
+        placed.push({ start, pitch: tuning[string] + n.fret, string, velocity: match?.velocity ?? 0.7, tied: n.tied });
+      }
+    });
+  });
+  placed.sort((a, b) => a.start - b.start || a.string - b.string);
+  const first = starts[0];
+  const last = ends[ends.length - 1];
+
+  // Each note rings until the next one on its string; a tied number only holds the note before.
+  const notes: NoteEvent[] = [];
+  const ringing = new Map<number, NoteEvent>();
+  for (const p of placed) {
+    const before = ringing.get(p.string);
+    if (before) before.duration = Math.max(0.05, Math.min(MAX_RING, p.start - before.start));
+    if (p.tied && before && before.pitch === p.pitch) continue;
+    const note: NoteEvent = { start: Number(p.start.toFixed(3)), duration: 0, pitch: p.pitch, velocity: p.velocity, string: p.string };
+    notes.push(note);
+    ringing.set(p.string, note);
+  }
+  for (const note of ringing.values()) note.duration = Math.max(0.05, Math.min(MAX_RING, last - note.start));
+  for (const note of notes) note.duration = Number(note.duration.toFixed(3));
+  const outside = heard.filter((n) => n.start < first - 0.05 || n.start > last + 0.05);
+
+  // The beats, as a metronome would give them: `beatsPerBar` to each bar of the tab, the first one
+  // accented, with no gap, so that the bars TaBello writes are the video's, one for one. TaBello
+  // writes a whole piece in one time signature: a shorter bar (2/4 among bars of 4/4) is written as
+  // a bar at twice the tempo; a pause between bars belongs to the bar before it, or makes empty bars
+  // when it is long; a bar lit for two bars' time counts as two.
   const clicks: number[] = [];
-  tab.bars.forEach((bar, i) => {
-    const from = barStarts[i];
-    const follows = i + 1 < tab.bars.length && Math.abs(tab.bars[i + 1].start - bar.end) < 1e-3;
-    const to = follows ? barStarts[i + 1] : from + barSeconds;
-    if (to - from < 0.5 * barSeconds || to - from > 1.6 * barSeconds) return;
-    for (let k = 0; k < beatsPerBar; k++) clicks.push(Number((from + (k * (to - from)) / beatsPerBar).toFixed(3)));
+  const accents: number[] = [];
+  const addBars = (from: number, to: number) => {
+    const count = to - from >= 1.5 * barSeconds ? Math.round((to - from) / barSeconds) : 1;
+    const step = (to - from) / (count * beatsPerBar);
+    for (let k = 0; k < count * beatsPerBar; k++) {
+      const time = Number((from + k * step).toFixed(3));
+      clicks.push(time);
+      if (k % beatsPerBar === 0) accents.push(time);
+    }
+  };
+  tab.bars.forEach((_, i) => {
+    const next = i + 1 < tab.bars.length ? starts[i + 1] : null;
+    if (next === null || follows(i) || next - ends[i] < 0.5 * barSeconds) {
+      addBars(starts[i], next ?? ends[i]);
+    } else {
+      addBars(starts[i], ends[i]);
+      addBars(ends[i], next);
+    }
   });
   return {
     notes: [...outside, ...notes].sort((a, b) => a.start - b.start || a.pitch - b.pitch),
     start: first,
     end: last,
     barSeconds,
-    clicks: { clicks, accents: clicks.filter((_, k) => k % beatsPerBar === 0), period: barSeconds / beatsPerBar },
+    clicks: { clicks, accents, period: beat },
     count: notes.length,
   };
 }
