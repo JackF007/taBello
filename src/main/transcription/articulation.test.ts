@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { analyzeArticulation, followRidge, hammersFromBends, mergeBends, pluckStrength, transientEnvelope } from './articulation';
+import { analyzeArticulation, FRAMES_PER_SECOND, followRidge, hammersFromBends, mergeBends, measureVibrato, pluckStrength, transientEnvelope } from './articulation';
 import { detectNotes } from './pipeline';
 import { renderStrings, type SynthNote } from './testing/strings';
 
@@ -104,6 +104,36 @@ describe('hammersFromBends', () => {
   });
 });
 
+describe('measureVibrato', () => {
+  /** A pitch course, frame by frame, from a function of the time in seconds. */
+  const course = (seconds: number, at: (t: number) => number) =>
+    Array.from({ length: Math.round(seconds * FRAMES_PER_SECOND) }, (_, k) => at(k / FRAMES_PER_SECOND));
+  const wobble = (depth: number, rate: number, from = 0) => (t: number) => (t < from ? 0 : depth * Math.sin(2 * Math.PI * rate * (t - from)));
+  let seed = 7;
+  const noise = () => ((seed = (seed * 1664525 + 1013904223) % 2 ** 32) / 2 ** 32 - 0.5) * 0.06;
+
+  it('measures a vibrato where it is, after a still attack too', () => {
+    expect(measureVibrato(course(1.5, wobble(0.25, 5.5)))).toMatchObject({ rate: expect.closeTo(5.5, 0) });
+    expect(measureVibrato(course(1.5, wobble(0.3, 4, 0.5)))).toMatchObject({ rate: expect.closeTo(4, 0) });
+    expect(measureVibrato(course(1.5, wobble(0.2, 7)))!.depth).toBeGreaterThan(0.15);
+  });
+
+  it('finds the vibrato on a bent note held at its height', () => {
+    const bentThenShaken = (t: number) => Math.min(2, t * 8) + wobble(0.25, 5.5, 0.3)(t);
+    expect(measureVibrato(course(1.6, bentThenShaken))).not.toBeNull();
+  });
+
+  it('finds none in a still note, a slow drift, jitter, or a wobble too small or too short', () => {
+    expect(measureVibrato(course(1.5, () => 0))).toBeNull();
+    expect(measureVibrato(course(1.5, (t) => 0.3 * Math.sin(2 * Math.PI * 1.2 * t)))).toBeNull();
+    expect(measureVibrato(course(1.5, noise))).toBeNull();
+    expect(measureVibrato(course(1.5, wobble(0.05, 5.5)))).toBeNull();
+    expect(measureVibrato(course(0.25, wobble(0.3, 5.5)))).toBeNull();
+    // Too fast for a hand: a beating or a trill between notes is not a vibrato.
+    expect(measureVibrato(course(1.5, wobble(0.3, 14)))).toBeNull();
+  });
+});
+
 describe('techniques in synthesized recordings', () => {
   const detect = async (notes: SynthNote[], seconds = 3) =>
     detectNotes(renderStrings(notes, seconds), { assets, minHz: 70, maxHz: 1400 });
@@ -128,6 +158,15 @@ describe('techniques in synthesized recordings', () => {
     const vibrato = await detect([{ start: 0.3, duration: 1.5, pitch: 64, vibrato: 0.35 }]);
     expect(vibrato).toHaveLength(1);
     expect(vibrato[0].vibrato).toBe(true);
+  });
+
+  it('finds a gentle vibrato, and a bent note shaken at its height, but none on a still note', async () => {
+    const [gentle] = await detect([{ start: 0.3, duration: 1.5, pitch: 64, vibrato: 0.2 }]);
+    expect(gentle.vibrato).toBe(true);
+    const [still] = await detect([{ start: 0.3, duration: 1.5, pitch: 64 }]);
+    expect(still.vibrato).toBeFalsy();
+    const [bentShaken] = await detect([{ start: 0.3, duration: 1.8, pitch: 64, vibrato: 0.25, changes: [{ at: 0.25, pitch: 66, glide: 0.2 }] }]);
+    expect(bentShaken).toMatchObject({ pitch: 64, bend: 2, vibrato: true });
   });
 });
 

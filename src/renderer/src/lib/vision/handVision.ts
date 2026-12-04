@@ -6,6 +6,8 @@ import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 import type { HandVision, HandWindow } from '../../../../shared/ipc';
 import { fretAt, toStraight, type Neck } from './fretboard';
 import type { NeckRequest, NeckResponse } from './neck.worker';
+import type { TabRequest, TabResponse } from './tab.worker';
+import { followTab, type TabSample } from './tabTimeline';
 
 /** Seconds between the frames looked at. */
 const STEP = 0.5;
@@ -13,6 +15,10 @@ const STEP = 0.5;
 const SHOT_SECONDS = 1.2;
 /** Width the frames are analysed at. */
 const WIDTH = 640;
+/** Widest frame read for a tab: its numbers are small, so at the video's own size up to this. */
+const TAB_WIDTH = 1920;
+/** Looking for a tab stops after this many frames in a row without one (from the start). */
+const TAB_GIVE_UP = 60;
 /** MediaPipe's fingertips: index, middle, ring, little finger. */
 const TIPS = [8, 12, 16, 20];
 
@@ -157,17 +163,23 @@ export interface WatchOptions {
   maxFret?: number;
 }
 
-/** Watches the fretting hand in the video at `url` (an audio file has nothing to watch). */
+/**
+ * Watches the fretting hand in the video at `url` (an audio file has nothing to watch), and reads
+ * the tab the video shows, if any.
+ */
 export async function watchHand(url: string, { onProgress, signal, stringCount = 6, maxFret = 19 }: WatchOptions = {}): Promise<HandVision> {
   const [video, hands] = await Promise.all([loadVideo(url, signal), handLandmarker()]);
   const observations: HandObservation[] = [];
   const closeUpTimes: number[] = [];
+  const tabSamples: TabSample[] = [];
+  let tabSeen = false;
   let frames = 0;
   let closeUps = 0;
   let worker: Worker | null = null;
+  let tabWorker: Worker | null = null;
 
   try {
-    if (!video.videoWidth || !Number.isFinite(video.duration)) return { version: 1, windows: [], frames, closeUps };
+    if (!video.videoWidth || !Number.isFinite(video.duration)) return { version: 2, windows: [], frames, closeUps };
 
     // Cap the largest dimension (handles portrait 9:16 videos without 3× pixel overhead).
     const scale = Math.min(1, WIDTH / Math.max(video.videoWidth, video.videoHeight));
@@ -199,11 +211,50 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
         worker.postMessage(request, [rgba.buffer]);
       });
 
+    // The tab, at the video's own size (its numbers are small).
+    const tabScale = Math.min(1, TAB_WIDTH / video.videoWidth);
+    const tabWidth = Math.round(video.videoWidth * tabScale);
+    const tabHeight = Math.round(video.videoHeight * tabScale);
+    const tabCanvas = document.createElement('canvas');
+    tabCanvas.width = tabWidth;
+    tabCanvas.height = tabHeight;
+    const tabContext = tabCanvas.getContext('2d', { willReadFrequently: true })!;
+    tabWorker = new Worker(new URL('./tab.worker.ts', import.meta.url), { type: 'module' });
+    const tabReplies = new Map<number, (response: TabResponse['frame']) => void>();
+    let tabFailed = false;
+    let withoutTab = 0;
+    tabWorker.onmessage = (event: MessageEvent<TabResponse>) => {
+      tabReplies.get(event.data.id)?.(event.data.frame);
+      tabReplies.delete(event.data.id);
+    };
+    tabWorker.onerror = (event) => {
+      console.warn('The tab reader could not run', event.message);
+      tabFailed = true;
+      for (const resolve of tabReplies.values()) resolve(null);
+      tabReplies.clear();
+    };
+    const readTab = (id: number) =>
+      new Promise<TabResponse['frame']>((resolve) => {
+        if (tabFailed || !tabWorker) return resolve(null);
+        tabContext.drawImage(video, 0, 0, tabWidth, tabHeight);
+        const rgba = tabContext.getImageData(0, 0, tabWidth, tabHeight).data;
+        tabReplies.set(id, resolve);
+        const request: TabRequest = { id, width: tabWidth, height: tabHeight, strings: stringCount, rgba };
+        tabWorker.postMessage(request, [rgba.buffer]);
+      });
+
     try {
       await everyStep(video, async (time) => {
         try {
           context.drawImage(video, 0, 0, width, height);
           frames++;
+          // A video without a tab is not read for one past its first half minute.
+          if (tabSeen || withoutTab < TAB_GIVE_UP) {
+            const frame = await readTab(frames);
+            tabSamples.push({ time: Number(time.toFixed(2)), frame });
+            if (frame) tabSeen = true;
+            else withoutTab++;
+          }
           const pixels = context.getImageData(0, 0, width, height);
           // Hands are looked for only in close-ups of the neck, the slower step.
           const neck = await findNeck(frames, pixels.data);
@@ -230,6 +281,7 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
     }
   } finally {
     worker?.terminate();
+    tabWorker?.terminate();
     video.removeAttribute('src');
     video.load();
   }
@@ -253,5 +305,6 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
   }));
   // A close-up lasts: a neck seen in one frame alone is more likely something else (a wide shot).
   const lasting = windows.filter((w) => closeUpTimes.some((t) => t !== w.time && Math.abs(t - w.time) <= SHOT_SECONDS));
-  return { version: 1, windows: lasting, frames, closeUps };
+  const tab = tabSeen ? followTab(tabSamples, stringCount) : null;
+  return { version: 2, windows: lasting, frames, closeUps, ...(tab ? { tab } : {}) };
 }

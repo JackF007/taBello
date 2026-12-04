@@ -22,6 +22,11 @@ test.beforeAll(async () => {
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', path.join(dir, 'arpeggio.mp4'));
   ffmpeg('-f', 'lavfi', '-i', 'sine=f=196:d=240', path.join(dir, 'long.wav'));
   writeFileSync(path.join(dir, 'not-audio.mp3'), 'not audio');
+  // The arpeggio over 16 seconds, with a bass E♭2 twice under it: lower than a guitar in standard tuning.
+  const notesWithBass =
+    '0.5*sin(2*PI*(if(lt(mod(t\\,2)\\,0.5)\\,261.63\\,if(lt(mod(t\\,2)\\,1)\\,329.63\\,if(lt(mod(t\\,2)\\,1.5)\\,392\\,523.25))))*t)' +
+    '+0.5*sin(2*PI*77.78*t)*(between(t\\,2\\,2.8)+between(t\\,9\\,9.8))';
+  ffmpeg('-f', 'lavfi', '-i', `aevalsrc=${notesWithBass}:d=16:s=44100`, path.join(dir, 'with-bass.wav'));
   // Decodes fine, but there is no music in it: a few seconds of noise.
   ffmpeg('-f', 'lavfi', '-i', 'anoisesrc=color=pink:amplitude=0.5:d=6:r=44100', path.join(dir, 'noise.wav'));
 
@@ -88,7 +93,11 @@ test('transcribes a video into a playable, exportable score', async () => {
   const projectId = page.url().split('/project/')[1];
   const visionFile = path.join(dir, 'user-data', 'projects', projectId, 'vision.json');
   await expect.poll(() => existsSync(visionFile), { timeout: 60_000 }).toBe(true);
-  expect(JSON.parse(readFileSync(visionFile, 'utf8'))).toMatchObject({ windows: [] });
+  // The video is also read for a tab shown in it: there is none here.
+  const vision = JSON.parse(readFileSync(visionFile, 'utf8'));
+  expect(vision).toMatchObject({ version: 2, windows: [] });
+  expect(vision).not.toHaveProperty('tab');
+  await expect(page.getByTestId('video-tab')).toHaveCount(0);
   await expect(page.getByTestId('hand-vision')).toBeHidden();
   await expect(page.getByRole('button', { name: 'Hand from the video' })).toHaveCount(0);
 
@@ -354,6 +363,25 @@ test('rejects a recording with no music in it', async () => {
   // No project was created for it.
   await page.getByRole('link', { name: 'Library' }).first().click();
   await expect(page.getByRole('link', { name: /Open noise/ })).toHaveCount(0);
+});
+
+test('says when other instruments play along, and offers to isolate the guitar', async () => {
+  await page.getByRole('link', { name: 'Transcribe', exact: true }).click();
+  await page.getByRole('radio', { name: 'Guitar' }).click();
+  await page.setInputFiles('#file-upload', path.join(dir, 'with-bass.wav'));
+  await page.waitForURL(/#\/project\//, { timeout: 60_000 });
+  // A bass E♭ under the guitar: standard tuning is kept, and TaBello says what it heard.
+  const band = page.getByTestId('band-warning');
+  await expect(band).toBeVisible();
+  await expect(page.locator('#tuning')).toContainText('Standard');
+  await band.getByRole('button', { name: 'Isolate the guitar' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Isolate the guitar?');
+  // The separation model is not installed in the tests: TaBello says where to get it.
+  await dialog.getByRole('button', { name: 'Isolate the guitar' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('not on this computer yet');
+  await dialog.getByRole('button', { name: 'Not now' }).click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test('transcribes a bundled sample', async () => {

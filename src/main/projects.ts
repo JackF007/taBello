@@ -154,11 +154,25 @@ function sanitizeNotes(notes: NoteEvent[]): NoteEvent[] {
 }
 
 function sanitizeVision(vision: HandVision): HandVision {
+  const { tab } = vision;
   return {
-    version: 1,
+    version: vision.version,
     frames: vision.frames,
     closeUps: vision.closeUps,
     windows: vision.windows.map(({ time, low, high }) => ({ time, low, high })),
+    ...(tab
+      ? {
+          tab: {
+            version: tab.version,
+            strings: tab.strings,
+            bars: tab.bars.map(({ start, end, columns }) => ({
+              start,
+              end,
+              columns: columns.map(({ at, notes }) => ({ at, notes: notes.map(({ line, fret, tied }) => ({ line, fret, tied })) })),
+            })),
+          },
+        }
+      : {}),
   };
 }
 
@@ -218,12 +232,43 @@ export function isValidSettings(value: unknown): value is ProjectSettings {
 }
 
 /** Untrusted input from the renderer: what watching the fretting hand found. */
+function isValidVideoTab(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const { version, strings, bars } = value as Record<string, unknown>;
+  if (version !== 1 || !Number.isInteger(strings) || (strings as number) < 4 || (strings as number) > 7) return false;
+  if (!Array.isArray(bars) || bars.length > 5_000) return false;
+  return bars.every((bar: unknown) => {
+    if (typeof bar !== 'object' || bar === null) return false;
+    const { start, end, columns } = bar as Record<string, unknown>;
+    if (!isFiniteNumber(start, 0, 24 * 3600) || !isFiniteNumber(end, start as number, 24 * 3600)) return false;
+    return (
+      Array.isArray(columns) &&
+      columns.length <= 64 &&
+      columns.every((column: unknown) => {
+        if (typeof column !== 'object' || column === null) return false;
+        const { at, notes } = column as Record<string, unknown>;
+        return (
+          isFiniteNumber(at, 0, 1) &&
+          Array.isArray(notes) &&
+          notes.length <= 8 &&
+          notes.every((n: unknown) => {
+            if (typeof n !== 'object' || n === null) return false;
+            const { line, fret, tied } = n as Record<string, unknown>;
+            return Number.isInteger(line) && (line as number) >= 0 && (line as number) < (strings as number) && (fret === null || (Number.isInteger(fret) && (fret as number) >= 0 && (fret as number) <= 24)) && typeof tied === 'boolean';
+          })
+        );
+      })
+    );
+  });
+}
+
 export function isValidVision(value: unknown): value is HandVision {
   if (typeof value !== 'object' || value === null) return false;
-  const { version, windows, frames, closeUps } = value as Record<string, unknown>;
+  const { version, windows, frames, closeUps, tab } = value as Record<string, unknown>;
   const count = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 1_000_000;
   return (
-    version === 1 &&
+    (version === 1 || version === 2) &&
+    (tab === undefined || isValidVideoTab(tab)) &&
     count(frames) &&
     count(closeUps) &&
     Array.isArray(windows) &&

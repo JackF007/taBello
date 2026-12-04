@@ -48,7 +48,14 @@ describe('projects persistence and validation', () => {
     expect(projects.isValidNotes([{ start: 0, duration: 0.5, pitch: 64, velocity: 0.8 }])).toBe(true);
     expect(projects.isValidNotes([{ start: -1, duration: 0.5, pitch: 64, velocity: 0.8 }])).toBe(false);
     expect(projects.isValidVision({ version: 1, frames: 10, closeUps: 4, windows: [{ time: 1.5, low: 5, high: 8 }] })).toBe(true);
-    expect(projects.isValidVision({ version: 2, frames: 10, closeUps: 4, windows: [] })).toBe(false);
+    expect(projects.isValidVision({ version: 3, frames: 10, closeUps: 4, windows: [] })).toBe(false);
+    // With the tab read in the video.
+    const tab = { version: 1, strings: 6, bars: [{ start: 2, end: 4, columns: [{ at: 0.1, notes: [{ line: 0, fret: 1, tied: false }, { line: 4, fret: null, tied: false }] }] }] };
+    expect(projects.isValidVision({ version: 2, frames: 10, closeUps: 0, windows: [], tab })).toBe(true);
+    const badNote = (note: unknown) => ({ ...tab, bars: [{ start: 2, end: 4, columns: [{ at: 0.1, notes: [note] }] }] });
+    expect(projects.isValidVision({ version: 2, frames: 1, closeUps: 0, windows: [], tab: badNote({ line: 6, fret: 1, tied: false }) })).toBe(false);
+    expect(projects.isValidVision({ version: 2, frames: 1, closeUps: 0, windows: [], tab: badNote({ line: 0, fret: 25, tied: false }) })).toBe(false);
+    expect(projects.isValidVision({ version: 2, frames: 1, closeUps: 0, windows: [], tab: { ...tab, bars: [{ start: 4, end: 2, columns: [] }] } })).toBe(false);
   });
 
   it('creates, renames, versions, and handles concurrent writes atomically without corruption', async () => {
@@ -62,6 +69,11 @@ describe('projects persistence and validation', () => {
       durationSeconds: 10,
     });
     expect(summary.title).toBe('riff');
+
+    // What the video showed (the hand, a tab) is kept as it was read.
+    const tab = { version: 1 as const, strings: 6, bars: [{ start: 2, end: 4, columns: [{ at: 0.1, notes: [{ line: 0, fret: 1, tied: false }] }] }] };
+    expect(await projects.saveProjectVision(summary.id, { version: 2, frames: 8, closeUps: 0, windows: [], tab })).toBe(true);
+    expect((await projects.getProject(summary.id))?.vision).toEqual({ version: 2, frames: 8, closeUps: 0, windows: [], tab });
 
     // Rename project
     const renamed = await projects.renameProject(summary.id, 'My Blues Riff');

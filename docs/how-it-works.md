@@ -38,7 +38,9 @@ responsive, and cancelling simply ends the process.
    for notes) are removed, and short, isolated noises are dropped.
 6. **Techniques** (`articulation.ts`). The pitch contour of each note shows bends (and releases),
    slides into and out of it and vibrato; the strength of its start tells a picked note from a
-   hammer-on or pull-off.
+   hammer-on or pull-off. A vibrato is a regular wobble of the pitch at 3.5–9 Hz, at least ±0.1
+   semitone, for two cycles or more; it is measured where it happens (after a still attack, or on a
+   bent note held at its height), on the pitch read between the contour's bins.
 7. **Is it music?** (`src/shared/music-signal.ts`). Speech, noise, silence or a file that is not a
    recording give almost no notes. With fewer than two the file is refused with an explanation;
    with a handful, or very few for a long recording, the project opens with a warning. The limits sit
@@ -55,7 +57,29 @@ written, only *where*: the fingering prefers positions under the hand (see below
 page says how many fretted notes of the tab the video confirms. Where the neck or the hand is not
 in sight, the tab is written from the sound alone.
 
-## 3. Writing (`src/renderer/src/lib/music/`)
+## 3. Reading a tab shown in the video (`tabReader.ts`, `tabTimeline.ts`)
+
+Many lessons show a tab (made with Guitar Pro, Songsterr…) under or over the player, with the bar
+being played lit up. In the same pass over the video, each frame is read at the video's own size,
+in a worker:
+
+1. **The staff**: six (or four) equally spaced long lines on light paper.
+2. **The bar lines**: columns drawn from the top line to the bottom one and no further (a note's
+   stem also crosses the staff, but runs on below it).
+3. **The numbers**: what is inked on the staff once its lines are taken out (only where nothing is
+   inked just above and below, since a number's strokes cross its line), cut halfway between lines,
+   without stems, ties, the TAB clef and time signatures. Each mark is compared with the digits, X
+   and parentheses of common sans fonts (`tabGlyphs.ts`, made by `scripts/generate-tab-glyphs.ts`).
+4. **The bar being played**: the tinted span over the staff.
+
+Frame after frame, the lit bars give when each bar starts and ends (`tabTimeline.ts`): the same bar
+is recognised by where it is and what it holds, a bar split by the page scrolling is joined, and a
+bar repeated in place is split again. `lib/music/videoTab.ts` then writes the numbers on their
+strings and frets, moves each column onto the note heard at that moment, picks the tuning whose
+pitches match what is heard, and gives the bars as beats, as a metronome would. The project page
+offers it as a version of the notes, *Tab in the video*; the notes heard stay one click away.
+
+## 4. Writing (`src/renderer/src/lib/music/`)
 
 Plain TypeScript, with unit tests for each step.
 

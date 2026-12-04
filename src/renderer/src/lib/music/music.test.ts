@@ -441,6 +441,20 @@ describe('detectTuning', () => {
     const notes = shapes.flatMap((chord, bar) => chord.map((p) => note(bar * 2, p - 1, 1.9)));
     expect(detectTuning(notes, guitar.tunings, options).id).toBe('half-down');
   });
+
+  it("keeps standard tuning under a band's bass: a few notes a half step below the low E", () => {
+    // B♭, E♭ and F barre chords in standard tuning, with a bass E♭ heard now and then under them.
+    const chords = [
+      [46, 53, 58, 62, 65],
+      [51, 58, 63, 67],
+      [41, 48, 53, 57, 60, 65],
+      [46, 53, 58, 62, 65],
+    ];
+    const notes = Array.from({ length: 8 }, (_, bar) => chords[bar % 4].map((p) => note(bar * 2, p, 1.9))).flat();
+    notes.push(note(2, 39, 1), note(10, 39, 1));
+    expect(notes.filter((n) => n.pitch < 40).length / notes.length).toBeGreaterThan(0.02);
+    expect(detectTuning(notes, guitar.tunings, options).id).toBe('standard');
+  });
 });
 
 describe('chords', () => {

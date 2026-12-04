@@ -16,7 +16,8 @@ no upload.
 - 🎸 **Tab and notation** for guitar, bass and ukulele, with tempo, key, time signature, tuning, capo and
   chord names detected for you.
 - 🎛️ **Isolate an instrument from a band** recording before transcribing it.
-- ✋ **Watches the hand in videos**, so notes are written where they are actually played.
+- ✋ **Watches the hand in videos**, so notes are written where they are actually played — and when a
+  lesson shows its tab on screen, **reads that tab**: strings and frets as written, timed by the sound.
 - 🎧 **Practice**: play it back or along the original recording, see each note on the neck, loop a
   passage, slow it down, add a count-in, transpose with a capo.
 - ✏️ **Fix notes by taking them**: drag them on the staff or the tab, change their value, move them

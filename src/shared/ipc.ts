@@ -192,11 +192,36 @@ export interface HandWindow {
 
 /** What watching a video's fretting hand found (close-ups of the neck only). */
 export interface HandVision {
-  version: 1;
+  /** 2: the video was also read for a tab shown in it (version 1 did not look). */
+  version: 1 | 2;
   windows: HandWindow[];
   /** Frames looked at, and those showing the neck close enough to read. */
   frames: number;
   closeUps: number;
+  /** The tab shown in the video, if one lit up as it played. */
+  tab?: VideoTab;
+}
+
+/** A column of a tab: the numbers written one above the other, and where in its bar (0–1). */
+export interface VideoTabColumn {
+  at: number;
+  /** line 0 is the tab's top line (the highest string); fret null for a muted note (X). */
+  notes: { line: number; fret: number | null; tied: boolean }[];
+}
+
+/** A bar of the video's tab, from when it lit up to when the next one did (seconds). */
+export interface VideoTabBar {
+  start: number;
+  end: number;
+  columns: VideoTabColumn[];
+}
+
+/** The tab shown in a video, bar by bar as it was played. */
+export interface VideoTab {
+  version: 1;
+  /** Lines of the tab (strings of the instrument it is written for). */
+  strings: number;
+  bars: VideoTabBar[];
 }
 
 export interface ProjectSummary {
@@ -289,10 +314,11 @@ export interface TabelloApi {
   /** Transcribes one of the bundled sample recordings (see shared/samples.ts). */
   transcribeSample(sampleId: string, request: TranscriptionRequest): Promise<IpcResult<ProjectSummary>>;
   /**
-   * Listens to a project's recording again for another part (the bass of a guitar tab), isolated if
-   * the project was; saves it as a new project, the first one is kept.
+   * Listens to a project's recording again for another part (the bass of a guitar tab), or with the
+   * instrument isolated from the band (`isolate`; by default, isolated if the project was); saves it
+   * as a new project, the first one is kept.
    */
-  transcribeProjectAgain(projectId: string, instrument: InstrumentId): Promise<IpcResult<ProjectSummary>>;
+  transcribeProjectAgain(projectId: string, instrument: InstrumentId, isolate?: boolean): Promise<IpcResult<ProjectSummary>>;
   cancelTranscription(): Promise<void>;
   /** Returns an unsubscribe function. */
   onTranscriptionProgress(listener: (progress: TranscriptionProgress) => void): () => void;
