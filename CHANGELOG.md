@@ -10,6 +10,10 @@ TaBello turns audio and video recordings into guitar, bass and ukulele tabs, on 
 - **Isolate an instrument from a band** with Demucs, downloaded once (about 100 MB).
 - **Watches the hand in videos** (MediaPipe): where the fretting hand is seen, notes are written where
   it plays, and the tab is checked against it.
+- **Reads the tab a video shows** (lessons with a Guitar Pro or Songsterr tab on screen): its strings,
+  frets, bars and tempo, timed by the recording, as a version of the notes.
+- A band heard under the instrument is said so, with a button to isolate it; its bass no longer
+  makes TaBello pick a lower tuning.
 - **Practice**: playback with real instrument sounds or along the original recording, the neck
   lighting each note as it plays, loop, slower speeds, count-in, metronome, transpose with a capo.
 - **Edit by taking the notes**: drag them on the staff or the tab, choose their value, move them

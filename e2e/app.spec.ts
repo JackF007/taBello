@@ -93,7 +93,11 @@ test('transcribes a video into a playable, exportable score', async () => {
   const projectId = page.url().split('/project/')[1];
   const visionFile = path.join(dir, 'user-data', 'projects', projectId, 'vision.json');
   await expect.poll(() => existsSync(visionFile), { timeout: 60_000 }).toBe(true);
-  expect(JSON.parse(readFileSync(visionFile, 'utf8'))).toMatchObject({ windows: [] });
+  // The video is also read for a tab shown in it: there is none here.
+  const vision = JSON.parse(readFileSync(visionFile, 'utf8'));
+  expect(vision).toMatchObject({ version: 2, windows: [] });
+  expect(vision).not.toHaveProperty('tab');
+  await expect(page.getByTestId('video-tab')).toHaveCount(0);
   await expect(page.getByTestId('hand-vision')).toBeHidden();
   await expect(page.getByRole('button', { name: 'Hand from the video' })).toHaveCount(0);
 

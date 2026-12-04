@@ -65,7 +65,7 @@ TaBello/
     ├── notes.original.json   the notes as transcribed (kept once edited)
     ├── versions.json         saved versions of the notes (up to 200)
     ├── metronome.json        the click track, if one was heard
-    └── vision.json           where the hand was, for videos
+    └── vision.json           what the video showed: where the hand was, the tab it showed
 ```
 
 The recording itself is not copied: a project points to it (`meta.json`). If it is moved, the

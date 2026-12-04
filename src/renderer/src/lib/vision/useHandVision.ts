@@ -18,12 +18,14 @@ export type HandVisionState =
 export function useHandVision(project: Project, stringCount = 6, maxFret = 19): HandVisionState {
   const queryClient = useQueryClient();
   const video = project.sourceAvailable && isVideoFile(project.sourceName);
+  // Watched before TaBello read tabs in videos: watched again, for the tab.
+  const watched = project.vision && (project.vision.version >= 2 || !video) ? project.vision : null;
   const [state, setState] = useState<HandVisionState>(() =>
-    project.vision ? { state: 'done', vision: project.vision } : video ? { state: 'watching', progress: 0 } : { state: 'none' },
+    watched ? { state: 'done', vision: watched } : video ? { state: 'watching', progress: 0 } : project.vision ? { state: 'done', vision: project.vision } : { state: 'none' },
   );
 
   useEffect(() => {
-    if (project.vision || !video) return;
+    if (watched || !video) return;
     const controller = new AbortController();
     watchHand(projectMediaUrl(project.id), {
       signal: controller.signal,
@@ -48,7 +50,7 @@ export function useHandVision(project: Project, stringCount = 6, maxFret = 19): 
         }
       });
     return () => controller.abort();
-  }, [project.id, project.vision, video, stringCount, maxFret, queryClient]);
+  }, [project.id, watched, video, stringCount, maxFret, queryClient]);
 
   return state;
 }

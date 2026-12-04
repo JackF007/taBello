@@ -47,8 +47,9 @@ import { clickBarPhase, clickGrid, detectTempoChanges } from '@/lib/music/tempo'
 import { alphaTexPitch, detectKey, detectMeter, estimateTempo, makeKey } from '@/lib/music/theory';
 import { isOverlayOpen } from '@/lib/overlay';
 import { scoreToPdf } from '@/lib/printScore';
+import { notesFromVideoTab, tabTuning } from '@/lib/music/videoTab';
 import { useTour } from '@/lib/useTour';
-import { MAX_TRANSPOSE, projectMediaUrl, type PartId, type ExportFormat, type HandVision, type NoteEvent, type Project, type ProjectSettings } from '../../../shared/ipc';
+import { MAX_TRANSPOSE, projectMediaUrl, type ClickTrack, type PartId, type ExportFormat, type HandVision, type NoteEvent, type Project, type ProjectSettings } from '../../../shared/ipc';
 import { assessNotes } from '../../../shared/music-signal';
 import { getTuning, INSTRUMENTS, MAX_CAPO, samePart, type InstrumentId } from '../../../shared/instruments';
 import { METERS, type MeterId } from '../../../shared/meters';
@@ -59,6 +60,9 @@ const EXPORTS: { format: ExportFormat; label: string; use: string }[] = [
   { format: 'midi', label: 'MIDI (.mid)', use: 'The notes for a DAW or a notation program' },
   { format: 'alphatex', label: 'alphaTex (.alphatex)', use: 'The score as text, to edit by hand' },
 ];
+
+/** The version made from the tab shown in the video. */
+const TAB_VERSION = 'Tab in the video';
 
 const PROJECT_TOUR: TourStep[] = [
   {
@@ -234,8 +238,11 @@ const ProjectEditor = ({ project }: { project: Project }) => {
 
   // Detection runs on the notes as opened, so hand edits do not shift the tempo or bar lines.
   const detectionNotes = useRef(project.notes).current;
-  // A metronome heard in the recording gives the beats exactly (its accents, the bars).
-  const clicks = useMemo(() => (project.metronome ? clickGrid(project.metronome) : null), [project.metronome]);
+  // A metronome heard in the recording gives the beats exactly (its accents, the bars); so does the
+  // tab of the video, when its version is open (see fromTab below).
+  const [tabClicks, setTabClicks] = useState<ClickTrack | null>(null);
+  const clickTrack = tabClicks ?? project.metronome;
+  const clicks = useMemo(() => (clickTrack ? clickGrid(clickTrack) : null), [clickTrack]);
   const detectedTempo = useMemo(
     () => (clicks ? { bpm: clicks.bpm, offset: clicks.beats[0] } : estimateTempo(detectionNotes)),
     [clicks, detectionNotes],
@@ -320,6 +327,20 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     () => arrange(part.notes, { tuning: tuning.strings, frets: instrument.frets, ...timing, capo, techniques: settings.techniques, handWindows }),
     [part, instrument, tuning, timing, capo, settings.techniques, handWindows],
   );
+  // A tab shown in the video (read with the hand): its notes as written, timed by the recording.
+  const videoTab = hand.state === 'done' ? hand.vision.tab : undefined;
+  const fromTab = useMemo(() => {
+    if (!videoTab) return null;
+    const written = tabTuning(videoTab, notes, INSTRUMENTS[settings.instrument].tunings);
+    const reading = written && notesFromVideoTab(videoTab, notes, written.strings);
+    return reading && written ? { ...reading, tuning: written } : null;
+  }, [videoTab, notes, settings.instrument]);
+  const tabUsed = versions.some((v) => v.name === TAB_VERSION);
+  const [tabDismissed, setTabDismissed] = useState(false);
+  const onTabVersion = versions.find((v) => v.id === currentVersion)?.name === TAB_VERSION;
+  const tabBeats = onTabVersion && fromTab ? fromTab.clicks : null;
+  useEffect(() => setTabClicks(tabBeats), [tabBeats]);
+
   // The tab checked against the video: are the notes played while the hand is in sight under it?
   const agreement = useMemo(
     () => (hand.state === 'done' && hand.vision.windows.length > 0 ? handAgreement(arrangement, part.notes, hand.vision.windows, capo) : null),
@@ -599,6 +620,30 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     toast({ title: `Saved as ${saved?.name ?? 'a new version'}`, description: 'Pick it again any time from Versions.' });
     void queryClient.invalidateQueries({ queryKey: ['projects'] });
     return true;
+  };
+
+  /** Takes the tab shown in the video as a new version, with its tuning and tempo. */
+  const takeVideoTab = async () => {
+    if (!fromTab) return;
+    window.clearTimeout(notesTimer.current);
+    pendingNotesRef.current = null;
+    const saved = await requireApi().saveNoteVersion(project.id, fromTab.notes);
+    if (!saved.ok) {
+      toast({ title: 'Could not use the tab', description: saved.error.message, variant: 'destructive' });
+      return;
+    }
+    const renamed = await requireApi().renameNoteVersion(project.id, saved.value.currentVersion, TAB_VERSION);
+    setVersions(renamed.ok ? renamed.value : saved.value.versions);
+    setCurrentVersion(saved.value.currentVersion);
+    setNotes(fromTab.notes);
+    setBaseNotes(fromTab.notes);
+    setHistory([]);
+    setFuture([]);
+    setSelected(null);
+    // The tab's bars give the beats (as a metronome would): no tempo set by hand.
+    updateSettings({ ...settings, tuningId: fromTab.tuning.id, tempo: null, meter: null });
+    toast({ title: `Saved as ${TAB_VERSION}`, description: 'Versions takes you back to the notes as heard.' });
+    void queryClient.invalidateQueries({ queryKey: ['projects'] });
   };
 
   /** Back to the current version's notes (undoable). */
@@ -1100,17 +1145,21 @@ const ProjectEditor = ({ project }: { project: Project }) => {
           {metronomeBeats && (
             <span
               className="inline-flex items-center gap-1.5 rounded-md bg-gh-blue/10 px-2.5 py-1 text-xs font-medium text-gh-blue"
-              title="A metronome was heard in the recording: its clicks give the beats and its accents the bars (it is left out of the transcription)"
+              title={
+                tabClicks
+                  ? "The tab shown in the video gives the beats: its bars, as they lit up while played"
+                  : 'A metronome was heard in the recording: its clicks give the beats and its accents the bars (it is left out of the transcription)'
+              }
               data-testid="metronome"
             >
               <Timer className="h-3.5 w-3.5" aria-hidden />
-              Metronome · {metronomeBeats.bpm} BPM
+              {tabClicks ? 'Tab in the video' : 'Metronome'} · {metronomeBeats.bpm} BPM
             </span>
           )}
           {hand.state === 'watching' && (
             <span className="inline-flex items-center gap-1.5 rounded-md bg-secondary/70 px-2.5 py-1 text-xs text-muted-foreground" role="status" data-testid="hand-vision">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-              Watching hand · {Math.round(hand.progress * 100)}%
+              Watching the video · {Math.round(hand.progress * 100)}%
             </span>
           )}
           {hand.state === 'done' && hand.vision.windows.length > 0 && (
@@ -1163,6 +1212,25 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         <p className="text-sm text-muted-foreground">
           The original file is no longer at <code>{project.sourcePath}</code>, so it can't be played back.
         </p>
+      )}
+
+      {fromTab && fromTab.count >= 20 && !tabUsed && !tabDismissed && (
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-gh-green/50 bg-gh-green/10 px-4 py-3 text-sm"
+          role="status"
+          data-testid="video-tab"
+        >
+          <span className="min-w-0 flex-1">
+            <strong>This video shows a tab.</strong> TaBello read {fromTab.count} notes of it, on the strings and frets written, timed
+            by the recording ({fromTab.tuning.name}, about {Math.round((meter.beatsPerBar * 60) / fromTab.barSeconds)} BPM).
+          </span>
+          <Button size="sm" className="rounded-full" disabled={unsaved} title={unsaved ? 'Save or discard your changes first' : undefined} onClick={() => void takeVideoTab()}>
+            Use the video's tab
+          </Button>
+          <Button size="sm" variant="ghost" className="rounded-full" onClick={() => setTabDismissed(true)}>
+            Not now
+          </Button>
+        </div>
       )}
 
       {band && (
