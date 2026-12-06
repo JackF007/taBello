@@ -21,7 +21,7 @@ const progress = (stage: 'extracting' | 'separating' | 'transcribing') => (fract
   post({ type: 'progress', progress: { stage, fraction } });
 
 const NO_MUSIC_MESSAGE =
-  'TaBello could not find any musical instrument in this file. Non-musical recordings (speech, noise, silence) are not processed — make sure the video or audio contains music and the right instrument is selected.';
+  'TaBello could not find any instrument in this file. Non-musical recordings (speech, noise, silence) are not processed — make sure the video or audio contains music and the right instrument is selected.';
 
 /** Decodes the recording for Basic Pitch, rejecting non-musical audio early before heavy ML runs. */
 async function loadAudio(data: WorkerRequest, signal: AbortSignal): Promise<{ audio: Float32Array; audioCheck: AudioCheck }> {
