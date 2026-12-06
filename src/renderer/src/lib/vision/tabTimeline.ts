@@ -141,25 +141,42 @@ export function followTab(samples: TabSample[], strings: number): VideoTab | nul
   const steady = spans.slice(0, -1).filter(({ run }) => run.count >= 3);
   const lengths = (steady.length >= 3 ? steady : spans.slice(0, -1)).map(({ run, end }) => end - run.start).sort((a, b) => a - b);
   const typical = lengths[lengths.length >> 1] ?? 2;
-  // A page scrolling during a bar moves it on screen, often cut at the page's edge: two pieces in a
-  // row, together about a bar long, one holding (mostly) numbers of the other, are one bar.
-  const merged: typeof spans = [];
+  // First pass: a page scrolling during a bar moves it on screen, often cut at the page's edge.
+  // Join two contiguous spans that hold mostly the same notes (and together fit within a bar)
+  // BEFORE absorbing unrelated short flickers, so a split bar merges with its own second half
+  // rather than being swallowed by the preceding bar.
+  const joined: typeof spans = [];
   for (const span of spans) {
+    const before = joined[joined.length - 1];
+    const lengthBefore = before ? before.end - before.run.start : 0;
+    const lengthAfter = span.end - span.run.start;
+    const contiguous = before && Math.abs(before.end - span.run.start) < 1e-6;
+    const together = lengthBefore + lengthAfter;
+    const sameNotes =
+      before !== undefined &&
+      (containment(notesOf(before.run.columns), notesOf(span.run.columns)) >= 0.6 ||
+        similarity(before.run.content, span.run.content) >= 0.5);
+    if (before && contiguous && together <= 1.45 * typical && sameNotes) {
+      const fuller = span.run.content.size > before.run.content.size ? span.run : before.run;
+      joined[joined.length - 1] = { run: { ...fuller, start: before.run.start, count: before.run.count + span.run.count }, end: span.end };
+    } else {
+      joined.push(span);
+    }
+  }
+  // Second pass: absorb genuine brief transition flickers (1–2 frames, shorter than a 2/4 bar)
+  // into their neighbour, always keeping the real bar's notes rather than the flicker's.
+  const merged: typeof spans = [];
+  for (const span of joined) {
     const before = merged[merged.length - 1];
     const lengthBefore = before ? before.end - before.run.start : 0;
     const lengthAfter = span.end - span.run.start;
     const contiguous = before && Math.abs(before.end - span.run.start) < 1e-6;
     const together = lengthBefore + lengthAfter;
-    // A piece shorter than any bar (the shortest, 2/4, is half a bar of 4/4) is always part of one.
-    const sliver = Math.min(lengthBefore, lengthAfter) < 0.4 * typical && together <= 1.6 * typical;
-    const cut =
-      together <= 1.35 * typical &&
-      Math.min(lengthBefore, lengthAfter) < 0.6 * typical &&
-      before !== undefined &&
-      containment(notesOf(before.run.columns), notesOf(span.run.columns)) >= 0.6;
-    if (before && contiguous && (sliver || cut)) {
-      const fuller = span.run.content.size > before.run.content.size ? span.run : before.run;
-      merged[merged.length - 1] = { run: { ...fuller, start: before.run.start, count: before.run.count + span.run.count }, end: span.end };
+    const beforeFlicker = before !== undefined && before.run.count <= 2 && lengthBefore < 0.35 * typical;
+    const afterFlicker = span.run.count <= 2 && lengthAfter < 0.35 * typical;
+    if (before && contiguous && together <= 1.45 * typical && (beforeFlicker || afterFlicker)) {
+      const keeper = beforeFlicker && !afterFlicker ? span.run : !beforeFlicker && afterFlicker ? before.run : span.run.content.size > before.run.content.size ? span.run : before.run;
+      merged[merged.length - 1] = { run: { ...keeper, start: before.run.start, count: before.run.count + span.run.count }, end: span.end };
     } else {
       merged.push(span);
     }

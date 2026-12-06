@@ -7,6 +7,7 @@ import { INSTRUMENTS } from '../../shared/instruments';
 import { DEMUCS_SAMPLE_RATE, halveSampleRate, separateSource } from '../separation/demucs';
 import type { MainToWorkerMessage, WorkerMessage, WorkerRequest } from './messages';
 import { assessNotes } from '../../shared/music-signal';
+import { checkAudioSignal, hasMusicalNotes, type AudioCheck } from './musicCheck';
 import { decodeAudio, decodeStereoPlanar, detectNotes, PipelineError, SAMPLE_RATE } from './pipeline';
 
 const post = (message: WorkerMessage) => process.parentPort.postMessage(message);
@@ -19,9 +20,17 @@ const ORT_DIR = path.join(ASSETS_DIR, 'ort').replace(`app.asar${path.sep}`, `app
 const progress = (stage: 'extracting' | 'separating' | 'transcribing') => (fraction: number) =>
   post({ type: 'progress', progress: { stage, fraction } });
 
-/** Decodes the recording for Basic Pitch, isolating one instrument first when asked. */
-async function loadAudio(data: WorkerRequest, signal: AbortSignal): Promise<Float32Array> {
-  if (!data.separation) return decodeAudio(data.ffmpegPath, data.inputPath, { onProgress: progress('extracting'), signal });
+const NO_MUSIC_MESSAGE =
+  'TaBello could not find any musical instrument in this file. Non-musical recordings (speech, noise, silence) are not processed — make sure the video or audio contains music and the right instrument is selected.';
+
+/** Decodes the recording for Basic Pitch, rejecting non-musical audio early before heavy ML runs. */
+async function loadAudio(data: WorkerRequest, signal: AbortSignal): Promise<{ audio: Float32Array; audioCheck: AudioCheck }> {
+  if (!data.separation) {
+    const audio = await decodeAudio(data.ffmpegPath, data.inputPath, { onProgress: progress('extracting'), signal });
+    const audioCheck = checkAudioSignal(audio, SAMPLE_RATE);
+    if (!audioCheck.musical) throw new PipelineError('no-music', NO_MUSIC_MESSAGE);
+    return { audio, audioCheck };
+  }
 
   // Demucs works on stereo 44.1 kHz audio; de-interleave directly to minimize peak RAM.
   const { left, right } = await decodeStereoPlanar(data.ffmpegPath, data.inputPath, {
@@ -30,6 +39,13 @@ async function loadAudio(data: WorkerRequest, signal: AbortSignal): Promise<Floa
     onProgress: progress('extracting'),
     signal,
   });
+  // Check the raw mix before spending time running Demucs on silence or pure noise (check both
+  // channels so hard-panned recordings still pass).
+  const rawCheck = checkAudioSignal(left, DEMUCS_SAMPLE_RATE);
+  if (!rawCheck.musical && !checkAudioSignal(right, DEMUCS_SAMPLE_RATE).musical) {
+    throw new PipelineError('no-music', NO_MUSIC_MESSAGE);
+  }
+
   progress('separating')(0);
   const isolated = await separateSource(left, right, data.separation.source, {
     modelPath: data.separation.modelPath,
@@ -38,7 +54,10 @@ async function loadAudio(data: WorkerRequest, signal: AbortSignal): Promise<Floa
     onProgress: progress('separating'),
     signal,
   });
-  return halveSampleRate(isolated);
+  const audio = halveSampleRate(isolated);
+  const audioCheck = checkAudioSignal(audio, SAMPLE_RATE);
+  if (!audioCheck.musical) throw new PipelineError('no-music', NO_MUSIC_MESSAGE);
+  return { audio, audioCheck };
 }
 
 const controller = new AbortController();
@@ -50,7 +69,7 @@ process.parentPort.on('message', async ({ data: message }: { data: MainToWorkerM
   }
   const data = message.request;
   try {
-    const audio = await loadAudio(data, controller.signal);
+    const { audio, audioCheck } = await loadAudio(data, controller.signal);
     if (controller.signal.aborted) throw new PipelineError('cancelled', 'Transcription cancelled.');
 
     const { minHz, maxHz } = INSTRUMENTS[data.instrument];
@@ -68,11 +87,8 @@ process.parentPort.on('message', async ({ data: message }: { data: MainToWorkerM
     const durationSeconds = audio.length / SAMPLE_RATE;
     // Nothing musical in the file (speech, noise, silence, or something that is not a recording at
     // all): there is no transcription to show.
-    if (assessNotes(notes, durationSeconds) === 'none') {
-      throw new PipelineError(
-        'no-music',
-        'TaBello could not find any instrument in this recording. Make sure it is music — not speech, noise or silence — and that the right instrument is selected.',
-      );
+    if (assessNotes(notes, durationSeconds) === 'none' || !hasMusicalNotes(notes, durationSeconds, audioCheck.windows)) {
+      throw new PipelineError('no-music', NO_MUSIC_MESSAGE);
     }
     post({ type: 'result', notes, durationSeconds, ...(metronome ? { metronome } : {}) });
     process.exit(0);

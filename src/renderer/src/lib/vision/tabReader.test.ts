@@ -94,6 +94,23 @@ describe('readTabFrame', () => {
     expect(to).toBeLessThan(frame.bars[2] + 3);
   });
 
+  it('finds a subtle cream/beige bar highlight like Guitar Pro videos', () => {
+    const img = drawTab(bars, 1);
+    // Replace the synthetic tint with a subtle warm beige (242, 233, 225 on 245, 245, 245).
+    for (let i = 0; i < img.data.length; i += 4) {
+      if (img.data[i] === 245 && img.data[i + 2] < 240) {
+        img.data[i] = 242;
+        img.data[i + 1] = 233;
+        img.data[i + 2] = 225;
+      }
+    }
+    const frame = readTabFrame(img)!;
+    expect(frame.highlight).not.toBeNull();
+    const [from, to] = frame.highlight!;
+    expect(from).toBeGreaterThan(frame.bars[1] - 5);
+    expect(to).toBeLessThan(frame.bars[2] + 5);
+  });
+
   it('finds no tab in a picture without one', () => {
     const blank: RgbaImage = { width: 320, height: 200, data: new Uint8ClampedArray(320 * 200 * 4).fill(120) };
     expect(readTabFrame(blank)).toBeNull();
@@ -109,6 +126,36 @@ describe('followTab', () => {
     expect(tab.bars.map((b) => b.start)).toEqual([0, 2, 4, 6, 8]);
     expect(tab.bars.slice(0, 4).every((b) => b.end - b.start === 2)).toBe(true);
     expect(tab.bars.map((b) => b.columns.map((c) => c.notes.map((n) => n.fret).join()).join('|'))).toEqual(['1|2', '2|2', '3|2', '4|2', '5|2']);
+  });
+
+  it('joins a scrolling bar with its own continuation instead of merging it into the previous bar', () => {
+    const page1 = [
+      [{ line: 0, fret: 1, at: 0.3 }],
+      [{ line: 1, fret: 6, at: 0.3 }, { line: 2, fret: 8, at: 0.7 }],
+      [{ line: 0, fret: 3, at: 0.2 }, { line: 2, fret: 5, at: 0.6 }],
+    ];
+    const page2 = [
+      [{ line: 0, fret: 3, at: 0.2 }, { line: 2, fret: 5, at: 0.6 }],
+      [{ line: 3, fret: 2, at: 0.4 }],
+      [{ line: 4, fret: 7, at: 0.5 }],
+    ];
+    // Bar 1 (0..4s), Bar 2 (4..8s), Bar 3 split by scroll (8..9.5s on page 1 + 9.5..12s on page 2), Bar 4 (12..16s), Bar 5 (16..20s).
+    const samples = Array.from({ length: 40 }, (_, k) => {
+      const time = k * 0.5;
+      const frame =
+        time < 4 ? readTabFrame(drawTab(page1, 0))
+        : time < 8 ? readTabFrame(drawTab(page1, 1))
+        : time < 9.5 ? readTabFrame(drawTab(page1, 2))
+        : time < 12 ? readTabFrame(drawTab(page2, 0))
+        : time < 16 ? readTabFrame(drawTab(page2, 1))
+        : readTabFrame(drawTab(page2, 2));
+      return { time, frame };
+    });
+    const tab = followTab(samples, 6)!;
+    expect(tab.bars).toHaveLength(5);
+    expect(tab.bars.map((b) => b.start)).toEqual([0, 4, 8, 12, 16]);
+    expect(tab.bars[1].columns.map((c) => c.notes[0].fret)).toEqual([6, 8]);
+    expect(tab.bars[2].columns.map((c) => c.notes[0].fret)).toEqual([3, 5]);
   });
 
   it('finds nothing in a video without a highlighted tab', () => {

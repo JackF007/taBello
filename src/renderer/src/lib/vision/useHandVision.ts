@@ -18,8 +18,8 @@ export type HandVisionState =
 export function useHandVision(project: Project, stringCount = 6, maxFret = 19): HandVisionState {
   const queryClient = useQueryClient();
   const video = project.sourceAvailable && isVideoFile(project.sourceName);
-  // Watched before TaBello read tabs in videos: watched again, for the tab.
-  const watched = project.vision && (project.vision.version >= 2 || !video) ? project.vision : null;
+  // Re-watch videos whose cached vision came from an older reader version.
+  const watched = project.vision && (project.vision.version >= 3 || !video) ? project.vision : null;
   const [state, setState] = useState<HandVisionState>(() =>
     watched ? { state: 'done', vision: watched } : video ? { state: 'watching', progress: 0 } : project.vision ? { state: 'done', vision: project.vision } : { state: 'none' },
   );

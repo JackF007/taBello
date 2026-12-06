@@ -337,15 +337,16 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   const videoTab = hand.state === 'done' ? hand.vision.tab : undefined;
   const fromTab = useMemo(() => {
     if (!videoTab) return null;
-    const written = tabTuning(videoTab, notes, INSTRUMENTS[settings.instrument].tunings);
-    const reading = written && notesFromVideoTab(videoTab, notes, written.strings);
+    const written = tabTuning(videoTab, detectionNotes, INSTRUMENTS[settings.instrument].tunings);
+    const reading = written && notesFromVideoTab(videoTab, detectionNotes, written.strings);
     return reading && written ? { ...reading, tuning: written } : null;
-  }, [videoTab, notes, settings.instrument]);
+  }, [videoTab, detectionNotes, settings.instrument]);
   const tabUsed = versions.some((v) => v.name === TAB_VERSION);
   const [tabDismissed, setTabDismissed] = useState(false);
   const onTabVersion = versions.find((v) => v.id === currentVersion)?.name === TAB_VERSION;
   const tabBeats = onTabVersion && fromTab ? fromTab.clicks : null;
   useEffect(() => setTabClicks(tabBeats), [tabBeats]);
+  const autoAppliedTabRef = useRef(false);
 
   // The tab checked against the video: are the notes played while the hand is in sight under it?
   const agreement = useMemo(
@@ -629,13 +630,13 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   };
 
   /** Takes the tab shown in the video as a new version, with its tuning and tempo. */
-  const takeVideoTab = async () => {
+  const takeVideoTab = async (automatic = false) => {
     if (!fromTab) return;
     window.clearTimeout(notesTimer.current);
     pendingNotesRef.current = null;
     const saved = await requireApi().saveNoteVersion(project.id, fromTab.notes);
     if (!saved.ok) {
-      toast({ title: 'Could not use the tab', description: saved.error.message, variant: 'destructive' });
+      if (!automatic) toast({ title: 'Could not use the tab', description: saved.error.message, variant: 'destructive' });
       return;
     }
     const renamed = await requireApi().renameNoteVersion(project.id, saved.value.currentVersion, TAB_VERSION);
@@ -646,11 +647,26 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     setHistory([]);
     setFuture([]);
     setSelected(null);
-    // The tab's bars give the beats (as a metronome would): no tempo set by hand.
-    updateSettings({ ...settings, tuningId: fromTab.tuning.id, tempo: null, meter: null });
-    toast({ title: `Saved as ${TAB_VERSION}`, description: 'Versions takes you back to the notes as heard.' });
+    // The tab's bars give the beats (as a metronome would), and its frets are already written as
+    // played (no auto-detected capo offset).
+    updateSettings({ ...settings, tuningId: fromTab.tuning.id, capo: 0, tempo: null, meter: null });
+    toast({
+      title: automatic ? `Loaded ${TAB_VERSION}` : `Saved as ${TAB_VERSION}`,
+      description: 'The tab shown in the video was used automatically. Switch back to Detected in Versions anytime.',
+    });
     void queryClient.invalidateQueries({ queryKey: ['projects'] });
   };
+  const takeVideoTabRef = useRef(takeVideoTab);
+  takeVideoTabRef.current = takeVideoTab;
+
+  // Prefer the written tab shown in the video over audio-only detection as soon as it is read,
+  // unless the user already edited the notes or has a video-tab version saved.
+  useEffect(() => {
+    if (autoAppliedTabRef.current) return;
+    if (!fromTab || fromTab.count < 20 || tabUsed || currentVersion !== null || unsaved) return;
+    autoAppliedTabRef.current = true;
+    void takeVideoTabRef.current(true);
+  }, [fromTab, tabUsed, currentVersion, unsaved]);
 
   /** Back to the current version's notes (undoable). */
   const discardChanges = () => {
@@ -1235,6 +1251,21 @@ const ProjectEditor = ({ project }: { project: Project }) => {
           </Button>
           <Button size="sm" variant="ghost" className="rounded-full" onClick={() => setTabDismissed(true)}>
             Not now
+          </Button>
+        </div>
+      )}
+
+      {onTabVersion && fromTab && !tabDismissed && (
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-gh-green/40 bg-gh-green/10 px-4 py-2.5 text-sm"
+          role="status"
+          data-testid="video-tab-active"
+        >
+          <span className="min-w-0 flex-1">
+            <strong>Using the tab from the video</strong> ({fromTab.count} notes · {fromTab.tuning.name} · ~{Math.round((meter.beatsPerBar * 60) / fromTab.barSeconds)} BPM).
+          </span>
+          <Button size="sm" variant="ghost" className="rounded-full" onClick={() => chooseVersion(null)}>
+            Use audio instead
           </Button>
         </div>
       )}

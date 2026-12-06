@@ -70,6 +70,31 @@ describe('findNeck', () => {
     expect(findNeck({ width: WIDTH, height: HEIGHT, data: new Float32Array(WIDTH * HEIGHT).fill(90) })).toBeNull();
   });
 
+  it('finds a full-neck guitar lesson shot (smaller string spread and first fret)', () => {
+    const angle = (-4 * Math.PI) / 180;
+    const data = new Float32Array(WIDTH * HEIGHT).fill(35);
+    const top = 110;
+    const gap = 8; // 40px spread (~11% of 360px height)
+    const nut = 570;
+    const scale = 520; // first fret ≈ 29px (~4.5% of 640px width)
+    const wires = Array.from({ length: 18 }, (_, i) => nut - scale * (1 - 2 ** (-(i + 1) / 12)));
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        const p = toStraight({ x, y }, angle, WIDTH, HEIGHT);
+        if (p.y < top - 4 || p.y > top + 5 * gap + 4 || p.x > nut + 30 || p.x < 180) continue;
+        const line = (distance: number, half: number) => Math.max(0, Math.min(1, half + 0.5 - Math.abs(distance)));
+        let value = 70;
+        value = Math.max(value, 70 + 180 * line(p.x - (nut + 4), 4));
+        for (const w of wires) value = Math.max(value, 70 + 145 * line(p.x - w, 0.9));
+        for (let s = 0; s < 6; s++) value = Math.max(value, 70 + 120 * line(p.y - (top + s * gap), 0.7));
+        data[y * WIDTH + x] = value;
+      }
+    }
+    const neck = findNeck({ width: WIDTH, height: HEIGHT, data })!;
+    expect(neck).not.toBeNull();
+    expect(neck.inliers).toBeGreaterThanOrEqual(7);
+  });
+
   it('does not take the lines of a whole picture (a title card, a shelf) for strings', () => {
     const data = new Float32Array(WIDTH * HEIGHT).fill(40);
     const rows = [12, 75, 140, 200, 275, 340];

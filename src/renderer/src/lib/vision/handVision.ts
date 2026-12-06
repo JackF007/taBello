@@ -135,20 +135,22 @@ function fingertipFrets(
   result: { landmarks: { x: number; y: number }[][]; handedness?: { categoryName?: string }[][] },
   width: number,
   height: number,
+  cropTop: number,
+  cropHeight: number,
   maxFret: number,
 ): { frets: number[]; handedness: string | null } {
   const { landmarks, handedness } = result;
   if (landmarks.length === 0) return { frets: [], handedness: null };
   // The fretting hand is the one nearer the nut; the other one plucks over the body.
   const towardsNut = (hand: { x: number; y: number }[]) => {
-    const along = hand.reduce((sum, p) => sum + toStraight({ x: p.x * width, y: p.y * height }, neck.angle, width, height).x, 0) / hand.length;
+    const along = hand.reduce((sum, p) => sum + toStraight({ x: p.x * width, y: p.y * height - cropTop }, neck.angle, width, cropHeight).x, 0) / hand.length;
     return neck.mirrored ? -along : along;
   };
   const indices = landmarks.map((_, i) => i).sort((a, b) => towardsNut(landmarks[b]) - towardsNut(landmarks[a]));
   const bestIdx = indices[0];
   const fretting = landmarks[bestIdx];
   const label = handedness?.[bestIdx]?.[0]?.categoryName ?? null;
-  const frets = TIPS.map((i) => fretAt(neck, { x: fretting[i].x * width, y: fretting[i].y * height }, width, height, maxFret)).filter(
+  const frets = TIPS.map((i) => fretAt(neck, { x: fretting[i].x * width, y: fretting[i].y * height - cropTop }, width, cropHeight, maxFret)).filter(
     (f): f is number => f !== null,
   );
   return { frets, handedness: label };
@@ -179,7 +181,7 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
   let tabWorker: Worker | null = null;
 
   try {
-    if (!video.videoWidth || !Number.isFinite(video.duration)) return { version: 2, windows: [], frames, closeUps };
+    if (!video.videoWidth || !Number.isFinite(video.duration)) return { version: 3, windows: [], frames, closeUps };
 
     // Cap the largest dimension (handles portrait 9:16 videos without 3× pixel overhead).
     const scale = Math.min(1, WIDTH / Math.max(video.videoWidth, video.videoHeight));
@@ -203,11 +205,11 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
       for (const resolve of necks.values()) resolve(null);
       necks.clear();
     };
-    const findNeck = (id: number, rgba: Uint8ClampedArray) =>
+    const findNeck = (id: number, rgba: Uint8ClampedArray, neckHeight: number) =>
       new Promise<Neck | null>((resolve) => {
         if (workerFailed || !worker) return resolve(null);
         necks.set(id, resolve);
-        const request: NeckRequest = { id, width, height, stringCount, rgba };
+        const request: NeckRequest = { id, width, height: neckHeight, stringCount, rgba };
         worker.postMessage(request, [rgba.buffer]);
       });
 
@@ -243,6 +245,7 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
         tabWorker.postMessage(request, [rgba.buffer]);
       });
 
+    let lastTabCrop: { top: number; height: number } | null = null;
     try {
       await everyStep(video, async (time) => {
         try {
@@ -252,16 +255,28 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
           if (tabSeen || withoutTab < TAB_GIVE_UP) {
             const frame = await readTab(frames);
             tabSamples.push({ time: Number(time.toFixed(2)), frame });
-            if (frame) tabSeen = true;
-            else withoutTab++;
+            if (frame) {
+              tabSeen = true;
+              // Crop out the tab strip when searching for the guitar neck so the tab's crisp
+              // horizontal lines do not hide the strings of the real instrument.
+              const scaleY = height / tabHeight;
+              const staffTop = Math.floor((frame.staff.lines[0] - frame.staff.spacing * 3.5) * scaleY);
+              const staffBottom = Math.ceil((frame.staff.lines[frame.staff.lines.length - 1] + frame.staff.spacing * 2.5) * scaleY);
+              if (staffTop > height * 0.4) lastTabCrop = { top: 0, height: Math.max(40, staffTop) };
+              else if (height - staffBottom > height * 0.4) lastTabCrop = { top: staffBottom, height: Math.max(40, height - staffBottom) };
+            } else {
+              withoutTab++;
+            }
           }
-          const pixels = context.getImageData(0, 0, width, height);
-          // Hands are looked for only in close-ups of the neck, the slower step.
-          const neck = await findNeck(frames, pixels.data);
+          const cropTop = lastTabCrop?.top ?? 0;
+          const cropHeight = lastTabCrop?.height ?? height;
+          const pixels = context.getImageData(0, cropTop, width, cropHeight);
+          // Hands are looked for only in shots where the neck is clearly visible, the slower step.
+          const neck = await findNeck(frames, pixels.data, cropHeight);
           if (neck) {
             closeUps++;
             closeUpTimes.push(Number(time.toFixed(2)));
-            const detected = fingertipFrets(neck, hands.detect(canvas), width, height, maxFret);
+            const detected = fingertipFrets(neck, hands.detect(canvas), width, height, cropTop, cropHeight, maxFret);
             // Two fingertips on the frets at least: one alone may be the thumb or a stray point.
             if (detected.frets.length >= 2) {
               observations.push({ time: Number(time.toFixed(2)), handedness: detected.handedness, frets: detected.frets });
@@ -306,5 +321,5 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
   // A close-up lasts: a neck seen in one frame alone is more likely something else (a wide shot).
   const lasting = windows.filter((w) => closeUpTimes.some((t) => t !== w.time && Math.abs(t - w.time) <= SHOT_SECONDS));
   const tab = tabSeen ? followTab(tabSamples, stringCount) : null;
-  return { version: 2, windows: lasting, frames, closeUps, ...(tab ? { tab } : {}) };
+  return { version: 3, windows: lasting, frames, closeUps, ...(tab ? { tab } : {}) };
 }

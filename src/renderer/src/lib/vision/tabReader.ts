@@ -124,19 +124,46 @@ export function findStaff(ink: Float32Array, width: number, height: number, stri
 }
 
 /**
- * Bar lines: columns drawn from the top line to the bottom one, and no further (a note's stem
- * also crosses the staff, but runs on below it to the rhythm).
+ * Bar lines: thin vertical columns drawn from the top line to the bottom one, and no further (a
+ * note's stem also crosses the staff, but runs on below it to the rhythm; a full 6-string chord
+ * spans the staff too, but its digits are several pixels wide rather than a 1–2px line).
  */
 function findBars(ink: Float32Array, width: number, height: number, staff: TabStaff): { bars: number[]; columns: number[] } {
   const top = Math.round(staff.lines[0]);
   const bottom = Math.round(staff.lines[staff.lines.length - 1]);
   const below = Math.min(height - 1, Math.round(bottom + staff.spacing * 0.6));
-  const inked = (x: number, y: number) => ink[y * width + x] > INKED || ink[y * width + x + 1] > INKED;
+  const inked = (x: number, y: number) => ink[y * width + x] > INKED || (x + 1 < width && ink[y * width + x + 1] > INKED);
+  const midYs = staff.lines.slice(1).map((l, i) => Math.round((staff.lines[i] + l) / 2));
+  const onStaffLine = (y: number) => staff.lines.some((l) => Math.abs(y - l) <= 1.5);
   const columns: number[] = [];
   for (let x = staff.left; x <= staff.right; x++) {
     let drawn = 0;
-    for (let y = top; y <= bottom; y++) if (inked(x, y)) drawn++;
-    if (drawn >= (bottom - top + 1) * 0.92 && !inked(x, below) && !inked(Math.max(0, x - 1), below)) columns.push(x);
+    let wide = 0;
+    let nonLine = 0;
+    for (let y = top; y <= bottom; y++) {
+      if (inked(x, y)) drawn++;
+      if (!onStaffLine(y)) {
+        nonLine++;
+        // Measure horizontal ink width around x: a bar line stays 1–3px wide, digits are wider.
+        if (ink[y * width + x] > INKED) {
+          let l = x;
+          let r = x;
+          while (l > 0 && x - l < 4 && ink[y * width + l - 1] > INKED) l--;
+          while (r + 1 < width && r - x < 4 && ink[y * width + r + 1] > INKED) r++;
+          if (r - l + 1 >= 4) wide++;
+        }
+      }
+    }
+    const crossesAllGaps = midYs.every((y) => inked(x, y));
+    if (
+      drawn >= (bottom - top + 1) * 0.92 &&
+      crossesAllGaps &&
+      (nonLine === 0 || wide / nonLine < 0.35) &&
+      !inked(x, below) &&
+      !inked(Math.max(0, x - 1), below)
+    ) {
+      columns.push(x);
+    }
   }
   // A double bar line counts once.
   const bars: number[] = [];
@@ -167,7 +194,18 @@ function blobsOn(ink: Float32Array, width: number, height: number, staff: TabSta
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (ink[y * width + x] > INKED) mask[(y - y0) * w + (x - x0)] = 1;
   const at = (x: number, y: number) => (y >= y0 && y <= y1 ? mask[(y - y0) * w + x] : 0);
   // The lines: on their rows, what has no ink just above and below (a number's strokes cross its
-  // line, the line itself does not), in runs long enough not to be a stroke of a number.
+  // line, the line itself does not), in runs long enough not to be a stroke of a number. Also keep
+  // pixels clearly darker than the gray staff line itself so digit strokes on the line stay intact.
+  const lineInkSamples: number[] = [];
+  for (const line of staff.lines) {
+    const r = Math.round(line);
+    for (let x = staff.left; x <= staff.right; x += 2) {
+      const v = ink[r * width + x];
+      if (v > INKED) lineInkSamples.push(v);
+    }
+  }
+  const staffLineInk = lineInkSamples.length > 0 ? median(lineInkSamples) : 90;
+  const strokeThreshold = Math.max(staffLineInk * 1.4, staffLineInk + 35);
   for (const line of staff.lines) {
     const top = Math.floor(line) - 1;
     const bottom = Math.ceil(line) + 1;
@@ -176,12 +214,12 @@ function blobsOn(ink: Float32Array, width: number, height: number, staff: TabSta
     for (let y = Math.max(top, y0); y <= Math.min(bottom, y1); y++) {
       const row = (y - y0) * w;
       for (let x = 0; x < w; ) {
-        if (!mask[row + x] || !plain[x]) {
+        if (!mask[row + x] || !plain[x] || ink[y * width + (x + x0)] > strokeThreshold) {
           x++;
           continue;
         }
         let end = x;
-        while (end + 1 < w && mask[row + end + 1] && plain[end + 1]) end++;
+        while (end + 1 < w && mask[row + end + 1] && plain[end + 1] && ink[y * width + (end + 1 + x0)] <= strokeThreshold) end++;
         if (end - x + 1 >= s * 0.3) for (let k = x; k <= end; k++) mask[row + k] = 0;
         x = end + 1;
       }
@@ -291,9 +329,10 @@ const TEMPLATES = GLYPH_TEMPLATES.map(({ char, aspect, data }) => {
 });
 
 /** The character a blob most looks like, with how sure (dot product, aspect accounted for). */
-export function classifyGlyph(glyph: { vector: Float32Array; aspect: number }): { char: string; score: number } {
+export function classifyGlyph(glyph: { vector: Float32Array; aspect: number }, allowParens = true): { char: string; score: number } {
   let best = { char: '?', score: -Infinity };
   for (const template of TEMPLATES) {
+    if (!allowParens && (template.char === '(' || template.char === ')')) continue;
     let dot = 0;
     for (let k = 0; k < glyph.vector.length; k++) dot += glyph.vector[k] * template.vector[k];
     const score = dot - 0.35 * Math.abs(Math.log(glyph.aspect / template.aspect));
@@ -370,30 +409,71 @@ function coreWidth(blob: Blob, width: number, line: number): number {
   return Math.max(0, ...[...rows.values()].map(([lo, hi]) => hi - lo + 1));
 }
 
+/**
+ * Trims faint anti-aliasing / stem-tip rows and columns off a blob's outer border so a single
+ * stray pixel just above INKED does not shift the glyph inside the template grid.
+ */
+function trimFaintEdges(blob: Blob, ink: Float32Array, width: number): Blob {
+  let peak = 0;
+  for (const p of blob.pixels) if (ink[p] > peak) peak = ink[p];
+  const cutoff = Math.max(INKED, peak * 0.3);
+  const rowMax = new Map<number, number>();
+  const colMax = new Map<number, number>();
+  for (const p of blob.pixels) {
+    const x = p % width;
+    const y = (p - x) / width;
+    const v = ink[p];
+    rowMax.set(y, Math.max(rowMax.get(y) ?? 0, v));
+    colMax.set(x, Math.max(colMax.get(x) ?? 0, v));
+  }
+  let { left, right, top, bottom } = blob;
+  while (top < bottom && (rowMax.get(top) ?? 0) < cutoff) top++;
+  while (bottom > top && (rowMax.get(bottom) ?? 0) < cutoff) bottom--;
+  while (left < right && (colMax.get(left) ?? 0) < cutoff) left++;
+  while (right > left && (colMax.get(right) ?? 0) < cutoff) right--;
+  if (left === blob.left && right === blob.right && top === blob.top && bottom === blob.bottom) return blob;
+  const pixels = blob.pixels.filter((p) => {
+    const x = p % width;
+    const y = (p - x) / width;
+    return x >= left && x <= right && y >= top && y <= bottom;
+  });
+  return pixels.length > 0 ? { left, right, top, bottom, pixels } : blob;
+}
+
 /** Called with each mark looked at, when tuning the reader. */
 export type TabDebug = (mark: { left: number; right: number; top: number; bottom: number; line: number; char: string; score: number; kept: boolean }) => void;
 
-function readNumbers(ink: Float32Array, width: number, staff: TabStaff, bars: number[], blobs: Blob[], debug?: TabDebug): TabNumber[] {
+function readNumbers(ink: Float32Array, width: number, height: number, staff: TabStaff, bars: number[], blobs: Blob[], debug?: TabDebug): TabNumber[] {
   const s = staff.spacing;
-  const marks: { left: number; right: number; line: number; char: string }[] = [];
+  const marks: { left: number; right: number; line: number; char: string; altDigit?: { char: string; score: number } }[] = [];
   const lines = staff.lines;
   const halfway = (i: number) => Math.round((lines[i] + lines[i + 1]) / 2);
   // The TAB clef at the start of a line of music.
   const clefEnd = bars.length > 0 && bars[0] - staff.left < 3 ? staff.left + 3.2 * s : -Infinity;
   for (const piece of blobs.flatMap((b) => splitWide(b, width, s))) {
     const nearest = lines.reduce((best, l, i) => (Math.abs(l - (piece.top + piece.bottom) / 2) < Math.abs(lines[best] - (piece.top + piece.bottom) / 2) ? i : best), 0);
-    const blob = trimLine(piece, width, lines[nearest]);
+    const trimmedLine = trimLine(piece, width, lines[nearest]);
+    const blob = trimFaintEdges(trimmedLine, ink, width);
     const w = blob.right - blob.left + 1;
     const h = blob.bottom - blob.top + 1;
     const centre = (blob.top + blob.bottom) / 2;
     const line = lines.findIndex((l) => Math.abs(l - centre) <= 0.42 * s);
-    // A stem, cut at the halfway rows: it fills the whole space of its line and stays thin.
-    const stem =
+    // A stem, cut at the halfway rows: stays thin (1–2px) and continues vertically across the
+    // halfway boundary above or below onto neighbouring strings or down to the rhythm beam.
+    const cx = Math.round((blob.left + blob.right) / 2);
+    const thin = line >= 0 && coreWidth(trimmedLine, width, lines[line]) < 0.28 * s;
+    const hitsTop = line > 0 ? trimmedLine.top <= halfway(line - 1) + 2 : trimmedLine.top <= lines[0] - 0.65 * s;
+    const hitsBottom = line < lines.length - 1 ? trimmedLine.bottom >= halfway(line) - 2 : trimmedLine.bottom >= lines[line] + 0.65 * s;
+    const stemContinuesBelow =
       line >= 0 &&
-      coreWidth(blob, width, lines[line]) < 0.25 * s &&
-      blob.top <= (line > 0 ? halfway(line - 1) + 1 : lines[0] - 0.7 * s) &&
-      blob.bottom >= (line < lines.length - 1 ? halfway(line) - 1 : lines[line] + 0.7 * s);
-    if (h < 0.6 * s || h > 1.15 * s || w > 1.1 * s || w < 0.2 * s || h / w < 0.75 || line < 0 || stem || blob.right < clefEnd) {
+      thin &&
+      hitsBottom &&
+      Array.from({ length: Math.max(2, Math.round(s * 0.4)) }, (_, k) => {
+        const y = Math.min(height - 1, trimmedLine.bottom + 1 + k);
+        return ink[y * width + cx] > INKED || (cx > 0 && ink[y * width + cx - 1] > INKED) || (cx + 1 < width && ink[y * width + cx + 1] > INKED);
+      }).filter(Boolean).length >= 2;
+    const stem = (thin && hitsTop && hitsBottom) || stemContinuesBelow;
+    if (h < 0.55 * s || h > 1.15 * s || w > 1.1 * s || w < 0.2 * s || h / w < 0.75 || line < 0 || stem || blob.right < clefEnd) {
       if (h >= 0.3 * s) debug?.({ left: blob.left, right: blob.right, top: blob.top, bottom: blob.bottom, line, char: 'size', score: 0, kept: false });
       continue;
     }
@@ -406,10 +486,11 @@ function readNumbers(ink: Float32Array, width: number, staff: TabStaff, bars: nu
       w,
       h,
     );
-    const { char, score } = classifyGlyph(glyph);
-    debug?.({ left: blob.left, right: blob.right, top: blob.top, bottom: blob.bottom, line, char, score, kept: score >= MIN_SCORE });
-    if (score < MIN_SCORE) continue;
-    marks.push({ left: blob.left, right: blob.right, line, char });
+    const best = classifyGlyph(glyph, true);
+    const altDigit = best.char === '(' || best.char === ')' ? classifyGlyph(glyph, false) : undefined;
+    debug?.({ left: blob.left, right: blob.right, top: blob.top, bottom: blob.bottom, line, char: best.char, score: best.score, kept: best.score >= MIN_SCORE });
+    if (best.score < MIN_SCORE) continue;
+    marks.push({ left: blob.left, right: blob.right, line, char: best.char, altDigit });
   }
   // Characters side by side on a string make one number ("12", "(7)").
   marks.sort((a, b) => a.line - b.line || a.left - b.left);
@@ -419,14 +500,22 @@ function readNumbers(ink: Float32Array, width: number, staff: TabStaff, bars: nu
     while (
       j + 1 < marks.length &&
       marks[j + 1].line === marks[i].line &&
-      marks[j + 1].left - marks[j].right <= 0.4 * s &&
-      marks[j + 1].char !== '(' &&
-      marks[j].char !== ')'
+      marks[j + 1].left - marks[j].right <= 0.55 * s &&
+      !(marks[i].char === '(' && marks[j].char === ')')
     )
       j++;
     const group = marks.slice(i, j + 1);
-    const text = group.map((m) => m.char).join('');
-    const tied = text.startsWith('(') || text.endsWith(')');
+    const raw = group.map((m) => m.char).join('');
+    // Resolve narrow sans-serif "1" that matched "(" or ")": parentheses only wrap a digit in pairs.
+    const resolved = group.map((m, idx) => {
+      if (m.char !== '(' && m.char !== ')') return m.char;
+      const paired = raw.startsWith('(') && raw.endsWith(')') && group.length >= 3 && (idx === 0 || idx === group.length - 1);
+      if (paired) return m.char;
+      if (m.altDigit && m.altDigit.score >= MIN_SCORE) return m.altDigit.char;
+      return '';
+    });
+    const text = resolved.join('');
+    const tied = text.startsWith('(') && text.endsWith(')');
     const core = text.replace(/[()]/g, '');
     const x = (group[0].left + group[group.length - 1].right) / 2;
     if (/^[xX]$/.test(core)) numbers.push({ x, line: marks[i].line, fret: null, tied });
@@ -436,32 +525,108 @@ function readNumbers(ink: Float32Array, width: number, staff: TabStaff, bars: nu
   return numbers.sort((a, b) => a.x - b.x || a.line - b.line);
 }
 
-/** The tinted span over the staff: the bar (or beat) being played. */
+/**
+ * The tinted (or shaded) span over the staff: the bar (or beat) being played. Compares each
+ * column's mean paper colour against the unhighlighted paper baseline, so even subtle cream/beige
+ * highlights under video compression stand out cleanly.
+ */
 function findHighlight(image: RgbaImage, ink: Float32Array, staff: TabStaff): [number, number] | null {
-  const { width, data } = image;
-  const top = Math.round(staff.lines[0] - staff.spacing * 0.5);
-  const bottom = Math.round(staff.lines[staff.lines.length - 1] + staff.spacing * 0.5);
-  const tinted = (x: number): boolean => {
-    let count = 0;
-    let paper = 0;
-    for (let y = top; y <= bottom; y++) {
-      const p = y * width + x;
-      if (ink[p] > INKED) continue;
-      paper++;
-      const i = p * 4;
-      const max = Math.max(data[i], data[i + 1], data[i + 2]);
-      const min = Math.min(data[i], data[i + 1], data[i + 2]);
-      if (max > 150 && max - min > 14) count++;
+  const { width, height, data } = image;
+  // Include the quiet margin just above the top line when it is paper (most players paint the bar
+  // highlight across it too, free of notes and staff lines).
+  const staffTop = Math.max(0, Math.round(staff.lines[0] - staff.spacing * 0.5));
+  const staffBottom = Math.min(height - 1, Math.round(staff.lines[staff.lines.length - 1] + staff.spacing * 0.5));
+  const headerTop = Math.max(0, Math.round(staff.lines[0] - staff.spacing * 2.2));
+  let top = staffTop;
+  if (headerTop < staffTop) {
+    let paperRows = 0;
+    for (let y = headerTop; y < staffTop; y++) {
+      let bright = 0;
+      let total = 0;
+      for (let x = staff.left; x <= staff.right; x += 4) {
+        total++;
+        if (luma(data, (y * width + x) * 4) > 200) bright++;
+      }
+      if (total > 0 && bright / total > 0.7) paperRows++;
     }
-    return paper > 0 && count / paper > 0.5;
-  };
+    if (paperRows >= Math.max(2, Math.floor((staffTop - headerTop) * 0.6))) top = headerTop;
+  }
+
+  const span = staff.right - staff.left + 1;
+  const colR = new Float32Array(span);
+  const colG = new Float32Array(span);
+  const colB = new Float32Array(span);
+  const valid = new Uint8Array(span);
+  const neutralScore: { idx: number; rank: number }[] = [];
+
+  for (let k = 0; k < span; k++) {
+    const x = staff.left + k;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let count = 0;
+    for (let y = top; y <= staffBottom; y++) {
+      const p = y * width + x;
+      if (ink[p] > 18) continue;
+      const i = p * 4;
+      const cr = data[i];
+      const cg = data[i + 1];
+      const cb = data[i + 2];
+      if (Math.max(cr, cg, cb) < 150) continue;
+      r += cr;
+      g += cg;
+      b += cb;
+      count++;
+    }
+    if (count >= 4) {
+      colR[k] = r / count;
+      colG[k] = g / count;
+      colB[k] = b / count;
+      valid[k] = 1;
+      const chroma = Math.max(colR[k], colG[k], colB[k]) - Math.min(colR[k], colG[k], colB[k]);
+      const brightness = (colR[k] + colG[k] + colB[k]) / 3;
+      neutralScore.push({ idx: k, rank: brightness - 2 * chroma });
+    }
+  }
+  if (neutralScore.length < staff.spacing * 2) return null;
+
+  // Baseline unhighlighted paper: the brightest, most neutral half of the staff.
+  neutralScore.sort((a, b) => b.rank - a.rank);
+  const baseCount = Math.max(1, Math.floor(neutralScore.length * 0.5));
+  const base = neutralScore.slice(0, baseCount);
+  const bgR = median(base.map((c) => colR[c.idx]));
+  const bgG = median(base.map((c) => colG[c.idx]));
+  const bgB = median(base.map((c) => colB[c.idx]));
+
+  const rawDiff = new Float32Array(span);
+  for (let k = 0; k < span; k++) {
+    if (!valid[k]) continue;
+    rawDiff[k] = Math.abs(colR[k] - bgR) + Math.abs(colG[k] - bgG) + Math.abs(colB[k] - bgB);
+  }
+  // Light horizontal smoothing across 7px so dense chord columns inside a highlight stay connected.
+  const diff = new Float32Array(span);
+  const HALF = 3;
+  for (let k = 0; k < span; k++) {
+    let sum = 0;
+    let n = 0;
+    for (let d = -HALF; d <= HALF; d++) {
+      const j = k + d;
+      if (j >= 0 && j < span && valid[j]) {
+        sum += rawDiff[j];
+        n++;
+      }
+    }
+    diff[k] = n > 0 ? sum / n : 0;
+  }
+
+  const HIGHLIGHT_DIFF = 10;
   let best: [number, number] | null = null;
-  for (let x = staff.left; x <= staff.right; x++) {
-    if (!tinted(x)) continue;
-    let end = x;
-    while (end + 1 <= staff.right && tinted(end + 1)) end++;
-    if (end - x > staff.spacing && (!best || end - x > best[1] - best[0])) best = [x, end];
-    x = end;
+  for (let k = 0; k < span; k++) {
+    if (diff[k] < HIGHLIGHT_DIFF) continue;
+    let end = k;
+    while (end + 1 < span && diff[end + 1] >= HIGHLIGHT_DIFF) end++;
+    if (end - k > staff.spacing && (!best || end - k > best[1] - best[0])) best = [staff.left + k, staff.left + end];
+    k = end;
   }
   return best;
 }
@@ -473,6 +638,6 @@ export function readTabFrame(image: RgbaImage, strings = 6, debug?: TabDebug): T
   const staff = findStaff(ink, width, height, strings);
   if (!staff) return null;
   const { bars, columns } = findBars(ink, width, height, staff);
-  const numbers = readNumbers(ink, width, staff, bars, blobsOn(ink, width, height, staff, columns), debug);
+  const numbers = readNumbers(ink, width, height, staff, bars, blobsOn(ink, width, height, staff, columns), debug);
   return { staff, bars, numbers, highlight: findHighlight(image, ink, staff) };
 }

@@ -33,15 +33,19 @@ export interface Neck {
 const STRINGS = 6;
 const MODEL_FRETS = 20;
 /**
- * The neck must be in close-up: its first fret at least this share of the picture wide, and the
- * strings this share of its height apart. (Seen from across the room, frets and strings are too
- * small to tell apart, and a guitar body or an arm can pass for a neck.)
+ * The neck must be large enough to resolve its frets and strings: close-ups (first fret ≥ 8% of
+ * width, strings ≥ 18% of height) need 5 matching fret wires; full-neck lesson shots (first fret
+ * ≥ 3.5% of width, strings ≥ 10% of height) are also accepted when 7+ fret wires obey the 2^(-n/12)
+ * scale rule.
  */
-const MIN_FIRST_FRET = 0.1;
-const MIN_STRING_SPREAD = 0.2;
+const MIN_FIRST_FRET_CLOSE = 0.08;
+const MIN_FIRST_FRET = 0.035;
+const MIN_STRING_SPREAD_CLOSE = 0.18;
+const MIN_STRING_SPREAD = 0.1;
 const MAX_STRING_SPREAD = 0.6;
 /** Fret wires that must be found where the fret rule puts them. */
-const MIN_INLIERS = 5;
+const MIN_INLIERS_CLOSE = 5;
+const MIN_INLIERS_MEDIUM = 7;
 
 export function grayFromRgba(rgba: Uint8ClampedArray, width: number, height: number): Gray {
   const data = new Float32Array(width * height);
@@ -227,15 +231,15 @@ function stringRows(g: Gray, stringCount = STRINGS): { rows: number[]; seen: num
   }
   const p = smooth(profile, 3);
   const max = Math.max(...p);
-  const candidates = peaks(p, 2, percentile(p, 85))
+  const candidates = peaks(p, 2, percentile(p, 80))
     .sort((a, b) => p[b] - p[a])
-    .slice(0, 24)
+    .slice(0, 28)
     .sort((a, b) => a - b);
   let best: { score: number; rows: number[]; seen: number } | null = null;
   for (let i = 0; i < candidates.length; i++) {
     for (let j = i + 1; j < candidates.length; j++) {
       const gap = (candidates[j] - candidates[i]) / (stringCount - 1);
-      if (gap < 6) continue;
+      if (gap < 5) continue;
       let score = 0;
       let seen = 0;
       const rows: number[] = [];
@@ -278,8 +282,8 @@ function fretColumns(g: Gray, top: number, bottom: number): number[] {
     // A low percentile across the strings: a fret crosses all of them, a finger only some.
     profile[x] = percentile(column, 40);
   }
-  const p = smooth(profile, 5);
-  return peaks(p, 6, percentile(p, 90));
+  const p = smooth(profile, 3);
+  return peaks(p, 4, percentile(p, 85));
 }
 
 /** The nut: the widest bright bar across the strings (a fret is a thin wire, the nut a block). */
@@ -357,6 +361,8 @@ function neckAlong(g: Gray, angle: number, stringCount = STRINGS): Neck | null {
   const wires = fretColumns(straight, top, bottom);
   // The frets lie on the body's side of the nut, whichever end of the picture the headstock is at:
   // the side where they fit the fret rule best.
+  const spread = bottom - top;
+  const closeStrings = spread >= g.height * MIN_STRING_SPREAD_CLOSE;
   let best: Neck | null = null;
   for (const mirrored of [false, true]) {
     const along = (x: number) => (mirrored ? straight.width - 1 - x : x);
@@ -366,7 +372,11 @@ function neckAlong(g: Gray, angle: number, stringCount = STRINGS): Neck | null {
       nut,
       straight.width,
     );
-    if (!fit || fit.inliers < MIN_INLIERS || fit.scale * (1 - 2 ** (-1 / 12)) < g.width * MIN_FIRST_FRET) continue;
+    if (!fit) continue;
+    const firstFret = fit.scale * (1 - 2 ** (-1 / 12));
+    if (firstFret < g.width * MIN_FIRST_FRET) continue;
+    const needed = closeStrings && firstFret >= g.width * MIN_FIRST_FRET_CLOSE ? MIN_INLIERS_CLOSE : MIN_INLIERS_MEDIUM;
+    if (fit.inliers < needed) continue;
     if (!best || fit.inliers > best.inliers) best = { angle, strings, nut, scale: fit.scale, mirrored, inliers: fit.inliers };
   }
   return best;
