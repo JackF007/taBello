@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NoteEvent, VideoTab } from '../../../../shared/ipc';
 import { INSTRUMENTS } from '../../../../shared/instruments';
-import { notesFromVideoTab, tabTuning } from './videoTab';
+import { evaluateVideoTab, notesFromVideoTab, tabTuning } from './videoTab';
 
 const STANDARD = INSTRUMENTS.guitar.tunings[0].strings;
 const heardNote = (start: number, pitch: number, velocity = 0.8): NoteEvent => ({ start, duration: 0.4, pitch, velocity });
@@ -90,5 +90,46 @@ describe('tabTuning', () => {
     expect(tabTuning(tab, heard, INSTRUMENTS.guitar.tunings)?.id).toBe('standard');
     // The same tab played half a step down.
     expect(tabTuning(tab, heard.map((n) => ({ ...n, pitch: n.pitch - 1 })), INSTRUMENTS.guitar.tunings)?.id).toBe('half-down');
+  });
+});
+
+describe('evaluateVideoTab', () => {
+  const repeatedTab: VideoTab = {
+    version: 1,
+    strings: 6,
+    bars: Array.from({ length: 4 }, (_, b) => ({
+      start: 2 + b * 2,
+      end: 4 + b * 2,
+      columns: [
+        { at: 0.1, notes: [{ line: 0, fret: 1, tied: false }, { line: 1, fret: 1, tied: false }, { line: 2, fret: 3, tied: false }, { line: 3, fret: 0, tied: false }] },
+        { at: 0.5, notes: [{ line: 1, fret: 3, tied: false }] },
+      ],
+    })),
+  };
+
+  it('prioritizes the video tab when it matches the played audio', () => {
+    const heard = repeatedTab.bars.flatMap((bar) => [
+      heardNote(bar.start + 0.2, 50),
+      heardNote(bar.start + 0.2, 58),
+      heardNote(bar.start + 0.2, 60),
+      heardNote(bar.start + 0.2, 65),
+      heardNote(bar.start + 1.0, 62),
+    ]);
+    const evalResult = evaluateVideoTab(repeatedTab, heard, INSTRUMENTS.guitar.tunings)!;
+    expect(evalResult.preferVideoTab).toBe(true);
+    expect(evalResult.audioMatchRatio).toBeGreaterThanOrEqual(0.8);
+    expect(evalResult.tuning.id).toBe('standard');
+  });
+
+  it('does not prioritize an unrelated on-screen tab that disagrees with the audio', () => {
+    // Audio plays completely unrelated pitches (e.g. a semitone/tritone off everywhere).
+    const unrelatedHeard = repeatedTab.bars.flatMap((bar) => [
+      heardNote(bar.start + 0.2, 42),
+      heardNote(bar.start + 0.2, 47),
+      heardNote(bar.start + 1.0, 49),
+    ]);
+    const evalResult = evaluateVideoTab(repeatedTab, unrelatedHeard, INSTRUMENTS.guitar.tunings)!;
+    expect(evalResult.preferVideoTab).toBe(false);
+    expect(evalResult.audioMatchRatio).toBeLessThan(0.25);
   });
 });

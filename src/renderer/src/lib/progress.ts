@@ -15,6 +15,14 @@ export const STAGES: Stage[] = [
   { stage: 'saving', label: 'Saving', weight: 0.05, color: 'var(--gh-blue)' },
 ];
 
+export const VIDEO_STAGES: Stage[] = [
+  { stage: 'starting', label: 'Starting', weight: 0.02, color: 'var(--gh-green)' },
+  { stage: 'extracting', label: 'Extracting audio', weight: 0.12, color: 'var(--gh-red)' },
+  { stage: 'transcribing', label: 'Detecting notes', weight: 0.48, color: 'var(--gh-yellow)' },
+  { stage: 'watching', label: 'Analyzing video', weight: 0.34, color: 'var(--gh-blue)' },
+  { stage: 'saving', label: 'Saving', weight: 0.04, color: 'var(--gh-green)' },
+];
+
 // With source separation, isolating the instrument takes most of the time.
 export const ISOLATE_STAGES: Stage[] = [
   { stage: 'starting', label: 'Starting', weight: 0.02, color: 'var(--gh-green)' },
@@ -22,6 +30,15 @@ export const ISOLATE_STAGES: Stage[] = [
   { stage: 'separating', label: 'Isolating instrument', weight: 0.7, color: 'var(--gh-orange)' },
   { stage: 'transcribing', label: 'Detecting notes', weight: 0.2, color: 'var(--gh-yellow)' },
   { stage: 'saving', label: 'Saving', weight: 0.03, color: 'var(--gh-blue)' },
+];
+
+export const VIDEO_ISOLATE_STAGES: Stage[] = [
+  { stage: 'starting', label: 'Starting', weight: 0.02, color: 'var(--gh-green)' },
+  { stage: 'extracting', label: 'Extracting audio', weight: 0.04, color: 'var(--gh-red)' },
+  { stage: 'separating', label: 'Isolating instrument', weight: 0.56, color: 'var(--gh-orange)' },
+  { stage: 'transcribing', label: 'Detecting notes', weight: 0.18, color: 'var(--gh-yellow)' },
+  { stage: 'watching', label: 'Analyzing video', weight: 0.17, color: 'var(--gh-blue)' },
+  { stage: 'saving', label: 'Saving', weight: 0.03, color: 'var(--gh-green)' },
 ];
 
 /** Maps per-stage progress onto a single 0–100 bar. */

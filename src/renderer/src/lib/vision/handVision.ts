@@ -156,8 +156,14 @@ function fingertipFrets(
   return { frets, handedness: label };
 }
 
+export type VideoInsight =
+  | { kind: 'tab-detected' }
+  | { kind: 'neck-detected' };
+
 export interface WatchOptions {
   onProgress?: (fraction: number) => void;
+  /** Called once when the video reveals an on-screen tab or a clear view of the neck/hand. */
+  onInsight?: (insight: VideoInsight) => void;
   signal?: AbortSignal;
   /** Number of strings on the instrument (4 for bass/ukulele, 5 for 5-string bass, 6 for guitar). */
   stringCount?: number;
@@ -169,7 +175,7 @@ export interface WatchOptions {
  * Watches the fretting hand in the video at `url` (an audio file has nothing to watch), and reads
  * the tab the video shows, if any.
  */
-export async function watchHand(url: string, { onProgress, signal, stringCount = 6, maxFret = 19 }: WatchOptions = {}): Promise<HandVision> {
+export async function watchHand(url: string, { onProgress, onInsight, signal, stringCount = 6, maxFret = 19 }: WatchOptions = {}): Promise<HandVision> {
   const [video, hands] = await Promise.all([
     loadVideo(url, signal),
     handLandmarker().catch((error: unknown) => {
@@ -253,6 +259,7 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
       });
 
     let lastTabCrop: { top: number; height: number } | null = null;
+    let neckAnnounced = false;
     try {
       await everyStep(video, async (time) => {
         try {
@@ -264,6 +271,7 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
             const frame = await readTab(frames);
             tabSamples.push({ time: Number(time.toFixed(2)), frame });
             if (frame) {
+              if (!tabSeen) onInsight?.({ kind: 'tab-detected' });
               tabSeen = true;
               // Crop out the tab strip when searching for the guitar neck so the tab's crisp
               // horizontal lines do not hide the strings of the real instrument.
@@ -288,6 +296,10 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
               const detected = fingertipFrets(neck, hands.detect(canvas), width, height, cropTop, cropHeight, maxFret);
               // Two fingertips on the frets at least: one alone may be the thumb or a stray point.
               if (detected.frets.length >= 2) {
+                if (!neckAnnounced) {
+                  neckAnnounced = true;
+                  onInsight?.({ kind: 'neck-detected' });
+                }
                 observations.push({ time: Number(time.toFixed(2)), handedness: detected.handedness, frets: detected.frets });
               }
             }

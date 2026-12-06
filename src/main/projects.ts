@@ -19,7 +19,7 @@ const METRONOME = 'metronome.json';
 const VISION = 'vision.json';
 
 const isTimes = (value: unknown): value is number[] => Array.isArray(value) && value.every((t) => typeof t === 'number' && Number.isFinite(t) && t >= 0);
-function isClickTrack(value: unknown): value is ClickTrack {
+export function isClickTrack(value: unknown): value is ClickTrack {
   if (typeof value !== 'object' || value === null) return false;
   const { clicks, accents, period } = value as Record<string, unknown>;
   return isTimes(clicks) && isTimes(accents) && typeof period === 'number' && period > 0.15 && period < 3;
@@ -399,6 +399,45 @@ export async function saveProjectVision(id: string, vision: HandVision): Promise
     if (!dir || !(await readMeta(dir))) return false;
     await writeJsonAtomic(path.join(dir, VISION), sanitizeVision(vision));
     return true;
+  });
+}
+
+/**
+ * Prioritizes the tab extracted from a video as the project's primary transcription: writes its
+ * notes, bar beat grid and tuning directly so the project opens cleanly with no switch needed.
+ */
+export async function applyProjectVideoTab(
+  id: string,
+  payload: { notes: NoteEvent[]; metronome: ClickTrack; tuningId: string },
+): Promise<ProjectSummary | null> {
+  return withProjectLock(id, async () => {
+    const dir = projectDir(id);
+    const meta = dir && (await readMeta(dir));
+    if (!dir || !meta) return null;
+    const { tunings } = INSTRUMENTS[meta.settings.instrument];
+    if (!tunings.some((t) => t.id === payload.tuningId)) return null;
+    const clean = sanitizeNotes(payload.notes);
+    await writeJsonAtomic(path.join(dir, 'notes.json'), clean);
+    await rm(path.join(dir, ORIGINAL_NOTES), { force: true });
+    await writeJsonAtomic(path.join(dir, METRONOME), {
+      clicks: [...payload.metronome.clicks],
+      accents: [...payload.metronome.accents],
+      period: payload.metronome.period,
+    });
+    const updated: StoredMeta = {
+      ...meta,
+      noteCount: clean.length,
+      updatedAt: new Date().toISOString(),
+      settings: sanitizeSettings({
+        ...meta.settings,
+        tuningId: payload.tuningId,
+        capo: 0,
+        tempo: null,
+        meter: null,
+      }),
+    };
+    await writeJsonAtomic(path.join(dir, 'meta.json'), updated);
+    return toSummary(updated);
   });
 }
 

@@ -284,6 +284,15 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean): voi
     return (await projects.saveProjectVision(id, vision)) ? { ok: true, value: null } : fail('not-found', 'This project no longer exists.');
   });
 
+  handle(IpcChannels.applyProjectVideoTab, async (_event, id: unknown, payload: unknown): Promise<IpcResult<ProjectSummary>> => {
+    const { notes, metronome, tuningId } = (payload ?? {}) as Record<string, unknown>;
+    if (typeof id !== 'string' || !projects.isValidNotes(notes) || !projects.isClickTrack(metronome) || typeof tuningId !== 'string') {
+      return fail('invalid', 'Invalid video tab payload.');
+    }
+    const summary = await projects.applyProjectVideoTab(id, { notes, metronome, tuningId });
+    return summary ? { ok: true, value: summary } : fail('not-found', 'This project no longer exists.');
+  });
+
   handle(IpcChannels.saveNoteVersion, async (_event, id: unknown, notes: unknown): Promise<IpcResult<{ versions: NoteVersion[]; currentVersion: string }>> => {
     if (typeof id !== 'string' || !projects.isValidNotes(notes)) return fail('invalid', 'Invalid notes.');
     const saved = await projects.saveNoteVersion(id, notes);

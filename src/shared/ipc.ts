@@ -20,6 +20,7 @@ export const IpcChannels = {
   updateProjectSettings: 'projects:update-settings',
   updateProjectNotes: 'projects:update-notes',
   saveProjectVision: 'projects:save-vision',
+  applyProjectVideoTab: 'projects:apply-video-tab',
   saveNoteVersion: 'projects:save-version',
   renameNoteVersion: 'projects:rename-version',
   deleteNoteVersion: 'projects:delete-version',
@@ -120,7 +121,7 @@ export interface NoteEvent {
   exactLength?: boolean;
 }
 
-export type TranscriptionStage = 'starting' | 'extracting' | 'separating' | 'transcribing' | 'saving';
+export type TranscriptionStage = 'starting' | 'extracting' | 'separating' | 'transcribing' | 'watching' | 'saving';
 
 export interface TranscriptionProgress {
   stage: TranscriptionStage;
@@ -330,6 +331,8 @@ export interface TabelloApi {
   updateProjectNotes(id: string, notes: NoteEvent[]): Promise<IpcResult<ProjectSummary>>;
   /** Keeps what watching the video's fretting hand found, so it is not watched again. */
   saveProjectVision(id: string, vision: HandVision): Promise<IpcResult<null>>;
+  /** Replaces a project's primary notes, beat grid and tuning with the prioritized video tab. */
+  applyProjectVideoTab(id: string, payload: { notes: NoteEvent[]; metronome: ClickTrack; tuningId: string }): Promise<IpcResult<ProjectSummary>>;
   /** Saves the notes as a new version, which becomes the current one. */
   saveNoteVersion(id: string, notes: NoteEvent[]): Promise<IpcResult<{ versions: NoteVersion[]; currentVersion: string }>>;
   renameNoteVersion(id: string, versionId: string, name: string): Promise<IpcResult<NoteVersion[]>>;

@@ -111,4 +111,30 @@ describe('projects persistence and validation', () => {
     const afterDelete = await projects.deleteNoteVersion(summary.id, versionId);
     expect(afterDelete?.versions).toHaveLength(0);
   });
+
+  it('applies a prioritized video tab cleanly as the primary transcription', async () => {
+    const videoFile = path.join(dataDir, 'lesson.mp4');
+    await writeFile(videoFile, Buffer.alloc(16));
+    const summary = await projects.createProject({
+      sourcePath: videoFile,
+      instrument: 'guitar',
+      notes: [{ start: 0, duration: 0.5, pitch: 64, velocity: 0.7 }],
+      durationSeconds: 20,
+    });
+    const tabNotes = [
+      { start: 2, duration: 1, pitch: 50, velocity: 0.8, string: 2 },
+      { start: 2, duration: 1, pitch: 58, velocity: 0.8, string: 3 },
+    ];
+    const metronome = { clicks: [2, 3, 4, 5], accents: [2], period: 1 };
+    const updated = await projects.applyProjectVideoTab(summary.id, { notes: tabNotes, metronome, tuningId: 'standard' });
+    expect(updated?.noteCount).toBe(2);
+    const loaded = await projects.getProject(summary.id);
+    expect(loaded?.notes).toEqual(tabNotes);
+    expect(loaded?.baseNotes).toEqual(tabNotes);
+    expect(loaded?.currentVersion).toBeNull();
+    expect(loaded?.versions).toEqual([]);
+    expect(loaded?.metronome).toEqual(metronome);
+    expect(loaded?.settings.tuningId).toBe('standard');
+    expect(loaded?.settings.capo).toBe(0);
+  });
 });

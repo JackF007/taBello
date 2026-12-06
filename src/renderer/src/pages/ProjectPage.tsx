@@ -47,7 +47,7 @@ import { anchorBeat, beatGrid, clickBarPhase, clickGrid, constantGrid, detectTem
 import { alphaTexPitch, detectKey, detectMeter, estimateTempo, makeKey } from '@/lib/music/theory';
 import { isOverlayOpen } from '@/lib/overlay';
 import { scoreToPdf } from '@/lib/printScore';
-import { notesFromVideoTab, tabTuning } from '@/lib/music/videoTab';
+import { evaluateVideoTab } from '@/lib/music/videoTab';
 import { useTour } from '@/lib/useTour';
 import { MAX_TRANSPOSE, projectMediaUrl, type ClickTrack, type PartId, type ExportFormat, type HandVision, type NoteEvent, type Project, type ProjectSettings } from '../../../shared/ipc';
 import { assessNotes } from '../../../shared/music-signal';
@@ -60,9 +60,6 @@ const EXPORTS: { format: ExportFormat; label: string; use: string }[] = [
   { format: 'midi', label: 'MIDI (.mid)', use: 'The notes for a DAW or a notation program' },
   { format: 'alphatex', label: 'alphaTex (.alphatex)', use: 'The score as text, to edit by hand' },
 ];
-
-/** The version made from the tab shown in the video. */
-const TAB_VERSION = 'Tab in the video';
 
 const PROJECT_TOUR: TourStep[] = [
   {
@@ -239,7 +236,8 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   // Detection runs on the notes as opened, so hand edits do not shift the tempo or bar lines.
   const detectionNotes = useRef(project.notes).current;
   // A metronome heard in the recording gives the beats exactly (its accents, the bars); so does the
-  // tab of the video, when its version is open (see fromTab below).
+  // prioritized tab read from the video (saved as metronome on initial analysis, or upgraded here
+  // for older projects).
   const [tabClicks, setTabClicks] = useState<ClickTrack | null>(null);
   const clickTrack = tabClicks ?? project.metronome;
   const clicks = useMemo(() => (clickTrack ? clickGrid(clickTrack) : null), [clickTrack]);
@@ -287,13 +285,13 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     let earliest = Infinity;
     for (const n of detectionNotes) if (n.start < earliest) earliest = n.start;
     const downbeat =
-      tabClicks && tabClicks.accents.length > 0
-        ? tabClicks.accents[0]
+      clickTrack && clickTrack.accents.length > 0 && (tabClicks !== null || !!project.vision?.tab)
+        ? clickTrack.accents[0]
         : earliest < Infinity
           ? grid.toTime(anchorBeat(grid, earliest) + barPhase)
           : undefined;
     return { bpm, offset: steadyMeter.offset, beats, meter: meterId, barPhase, downbeat };
-  }, [bpm, steadyMeter, beats, detectedMeter, meter, meterId, detectionNotes, tabClicks]);
+  }, [bpm, steadyMeter, beats, detectedMeter, meter, meterId, detectionNotes, clickTrack, tabClicks, project.vision?.tab]);
   const [tempoText, setTempoText] = useState(String(bpm));
   useEffect(() => setTempoText(String(bpm)), [bpm]);
 
@@ -338,20 +336,10 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     () => arrange(part.notes, { tuning: tuning.strings, frets: instrument.frets, ...timing, capo, techniques: settings.techniques, handWindows }),
     [part, instrument, tuning, timing, capo, settings.techniques, handWindows],
   );
-  // A tab shown in the video (read with the hand): its notes as written, timed by the recording.
-  const videoTab = hand.state === 'done' ? hand.vision.tab : undefined;
-  const fromTab = useMemo(() => {
-    if (!videoTab) return null;
-    const written = tabTuning(videoTab, detectionNotes, INSTRUMENTS[settings.instrument].tunings);
-    const reading = written && notesFromVideoTab(videoTab, detectionNotes, written.strings);
-    return reading && written ? { ...reading, tuning: written } : null;
-  }, [videoTab, detectionNotes, settings.instrument]);
-  const tabUsed = versions.some((v) => v.name === TAB_VERSION);
-  const [tabDismissed, setTabDismissed] = useState(false);
-  const onTabVersion = versions.find((v) => v.id === currentVersion)?.name === TAB_VERSION;
-  const tabBeats = onTabVersion && fromTab ? fromTab.clicks : null;
-  useEffect(() => setTabClicks(tabBeats), [tabBeats]);
-  const autoAppliedTabRef = useRef(false);
+  // Legacy video projects opened before initial-load video analysis re-watch once in the background
+  // and silently prioritize the on-screen tab when it matches the recording (no switch UI).
+  const hasVideoTab = hand.state === 'done' && !!hand.vision.tab;
+  const autoUpgradedRef = useRef(false);
 
   // The tab checked against the video: are the notes played while the hand is in sight under it?
   const agreement = useMemo(
@@ -634,48 +622,37 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     return true;
   };
 
-  /** Takes the tab shown in the video as a new version, with its tuning and tempo. */
-  const takeVideoTab = async (automatic = false) => {
-    if (!fromTab) return;
+  // Upgrade older projects (whose vision was not yet captured at v4 during initial transcription):
+  // compare the freshly scanned on-screen tab with the audio and prioritize it automatically.
+  const freshVision = hand.state === 'done' && hand.fresh === true ? hand.vision : null;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  useEffect(() => {
+    if (autoUpgradedRef.current || !freshVision?.tab || unsaved) return;
+    const evaluation = evaluateVideoTab(freshVision.tab, detectionNotes, INSTRUMENTS[settingsRef.current.instrument].tunings);
+    if (!evaluation?.preferVideoTab) return;
+    autoUpgradedRef.current = true;
     window.clearTimeout(notesTimer.current);
     pendingNotesRef.current = null;
-    const saved = await requireApi().saveNoteVersion(project.id, fromTab.notes);
-    if (!saved.ok) {
-      if (!automatic) toast({ title: 'Could not use the tab', description: saved.error.message, variant: 'destructive' });
-      return;
-    }
-    const renamed = await requireApi().renameNoteVersion(project.id, saved.value.currentVersion, TAB_VERSION);
-    setVersions(renamed.ok ? renamed.value : saved.value.versions);
-    setCurrentVersion(saved.value.currentVersion);
-    setNotes(fromTab.notes);
-    setBaseNotes(fromTab.notes);
-    setHistory([]);
-    setFuture([]);
-    setSelected(null);
-    // The tab's bars give the beats (as a metronome would), and its frets are already written as
-    // played (no auto-detected capo offset).
-    updateSettings({ ...settings, tuningId: fromTab.tuning.id, capo: 0, tempo: null, meter: null });
-    toast({
-      title: automatic ? `Loaded ${TAB_VERSION}` : `Saved as ${TAB_VERSION}`,
-      description: 'The tab shown in the video was used automatically. Switch back to Detected in Versions anytime.',
-    });
-    void queryClient.invalidateQueries({ queryKey: ['projects'] });
-  };
-  const takeVideoTabRef = useRef(takeVideoTab);
-  takeVideoTabRef.current = takeVideoTab;
-
-  // Prefer the written tab shown in the video over audio-only detection as soon as it is read.
-  // Also refreshes an older video-tab version when a fresh vision re-scan finishes.
-  const freshVision = hand.state === 'done' && hand.fresh === true;
-  useEffect(() => {
-    if (autoAppliedTabRef.current) return;
-    if (!fromTab || fromTab.count < 20 || unsaved) return;
-    const shouldApplyFirstTime = !tabUsed && currentVersion === null;
-    const shouldRefreshOldTab = freshVision && onTabVersion;
-    if (!shouldApplyFirstTime && !shouldRefreshOldTab) return;
-    autoAppliedTabRef.current = true;
-    void takeVideoTabRef.current(true);
-  }, [fromTab, tabUsed, currentVersion, unsaved, freshVision, onTabVersion]);
+    void requireApi()
+      .applyProjectVideoTab(project.id, {
+        notes: evaluation.reading.notes,
+        metronome: evaluation.reading.clicks,
+        tuningId: evaluation.tuning.id,
+      })
+      .then((res) => {
+        if (!res.ok) return;
+        setNotes(evaluation.reading.notes);
+        setBaseNotes(evaluation.reading.notes);
+        setTabClicks(evaluation.reading.clicks);
+        setSettings((prev) => ({ ...prev, tuningId: evaluation.tuning.id, capo: 0, tempo: null, meter: null }));
+        setCurrentVersion(null);
+        setHistory([]);
+        setFuture([]);
+        setSelected(null);
+        void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      });
+  }, [freshVision, unsaved, detectionNotes, project.id, queryClient]);
 
   /** Back to the current version's notes (undoable). */
   const discardChanges = () => {
@@ -1177,14 +1154,14 @@ const ProjectEditor = ({ project }: { project: Project }) => {
             <span
               className="inline-flex items-center gap-1.5 rounded-md bg-gh-blue/10 px-2.5 py-1 text-xs font-medium text-gh-blue"
               title={
-                tabClicks
-                  ? "The tab shown in the video gives the beats: its bars, as they lit up while played"
+                hasVideoTab || tabClicks
+                  ? 'Prioritized from the tab shown in the video, synchronized to the recording'
                   : 'A metronome was heard in the recording: its clicks give the beats and its accents the bars (it is left out of the transcription)'
               }
               data-testid="metronome"
             >
               <Timer className="h-3.5 w-3.5" aria-hidden />
-              {tabClicks ? 'Tab in the video' : 'Metronome'} · {metronomeBeats.bpm} BPM
+              {hasVideoTab || tabClicks ? 'Tab from video' : 'Metronome'} · {metronomeBeats.bpm} BPM
             </span>
           )}
           {hand.state === 'watching' && (
@@ -1253,42 +1230,8 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         >
           <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
           <span className="min-w-0 flex-1">
-            <strong>Analyzing the video ({Math.round(hand.progress * 100)}%)</strong> — reading any on-screen tab and fretting hand positions. If the video shows a tab, it will be applied automatically once finished.
+            <strong>Analyzing the video ({Math.round(hand.progress * 100)}%)</strong> — reading any on-screen tab and fretting hand positions…
           </span>
-        </div>
-      )}
-
-      {fromTab && fromTab.count >= 20 && !tabUsed && !tabDismissed && (
-        <div
-          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-gh-green/50 bg-gh-green/10 px-4 py-3 text-sm"
-          role="status"
-          data-testid="video-tab"
-        >
-          <span className="min-w-0 flex-1">
-            <strong>This video shows a tab.</strong> TaBello read {fromTab.count} notes of it, on the strings and frets written, timed
-            by the recording ({fromTab.tuning.name}, about {Math.round((meter.beatsPerBar * 60) / fromTab.barSeconds)} BPM).
-          </span>
-          <Button size="sm" className="rounded-full" disabled={unsaved} title={unsaved ? 'Save or discard your changes first' : undefined} onClick={() => void takeVideoTab()}>
-            Use the video's tab
-          </Button>
-          <Button size="sm" variant="ghost" className="rounded-full" onClick={() => setTabDismissed(true)}>
-            Not now
-          </Button>
-        </div>
-      )}
-
-      {onTabVersion && fromTab && !tabDismissed && (
-        <div
-          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-gh-green/40 bg-gh-green/10 px-4 py-2.5 text-sm"
-          role="status"
-          data-testid="video-tab-active"
-        >
-          <span className="min-w-0 flex-1">
-            <strong>Using the tab from the video</strong> ({fromTab.count} notes · {fromTab.tuning.name} · ~{Math.round((meter.beatsPerBar * 60) / fromTab.barSeconds)} BPM).
-          </span>
-          <Button size="sm" variant="ghost" className="rounded-full" onClick={() => chooseVersion(null)}>
-            Use audio instead
-          </Button>
         </div>
       )}
 

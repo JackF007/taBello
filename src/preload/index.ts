@@ -27,6 +27,7 @@ const api: TabelloApi = {
   updateProjectSettings: (id, settings) => ipcRenderer.invoke(IpcChannels.updateProjectSettings, id, settings),
   updateProjectNotes: (id, notes) => ipcRenderer.invoke(IpcChannels.updateProjectNotes, id, notes),
   saveProjectVision: (id, vision) => ipcRenderer.invoke(IpcChannels.saveProjectVision, id, vision),
+  applyProjectVideoTab: (id, payload) => ipcRenderer.invoke(IpcChannels.applyProjectVideoTab, id, payload),
   saveNoteVersion: (id, notes) => ipcRenderer.invoke(IpcChannels.saveNoteVersion, id, notes),
   renameNoteVersion: (id, versionId, name) => ipcRenderer.invoke(IpcChannels.renameNoteVersion, id, versionId, name),
   deleteNoteVersion: (id, versionId) => ipcRenderer.invoke(IpcChannels.deleteNoteVersion, id, versionId),

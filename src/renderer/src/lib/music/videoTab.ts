@@ -230,3 +230,55 @@ export function tabTuning<T extends { strings: number[] }>(tab: VideoTab, heard:
   }
   return best?.tuning ?? null;
 }
+
+export interface VideoTabEvaluation<T extends { strings: number[] }> {
+  /** True when the on-screen tab is confirmed by the audio and should be prioritized over audio alone. */
+  preferVideoTab: boolean;
+  /** Fraction of on-screen tab notes confirmed by an audio detection near the same moment (0..1). */
+  audioMatchRatio: number;
+  /** Best matching tuning for the on-screen tab. */
+  tuning: T;
+  /** Synchronized notes and beat grid derived from the on-screen tab. */
+  reading: TabNotes;
+}
+
+/** Minimum notes required from an on-screen tab before prioritizing it over audio detection. */
+const MIN_VIDEO_TAB_NOTES = 16;
+/** Minimum share of on-screen tab notes confirmed by the audio (same pitch or octave within 0.4s). */
+const MIN_AUDIO_MATCH_RATIO = 0.25;
+
+/**
+ * Compares the tab read from a video against the notes detected in the audio. When the on-screen
+ * tab has enough notes and matches what is played in the recording, it is prioritized over the
+ * audio-only transcription (with its timing synchronized to the recording).
+ */
+export function evaluateVideoTab<T extends { strings: number[] }>(
+  tab: VideoTab,
+  heard: NoteEvent[],
+  tunings: T[],
+  beatsPerBar = 4,
+): VideoTabEvaluation<T> | null {
+  const tuning = tabTuning(tab, heard, tunings);
+  if (!tuning) return null;
+  const reading = notesFromVideoTab(tab, heard, tuning.strings, beatsPerBar);
+  if (!reading) return null;
+
+  let total = 0;
+  let matched = 0;
+  for (const bar of tab.bars) {
+    for (const column of bar.columns) {
+      const time = bar.start + column.at * (bar.end - bar.start);
+      for (const n of column.notes) {
+        if (n.fret === null || n.tied) continue;
+        total++;
+        const pitch = tuning.strings[tuning.strings.length - 1 - n.line] + n.fret;
+        if (heard.some((h) => (h.pitch === pitch || Math.abs(h.pitch - pitch) === 12) && Math.abs(h.start - time) <= 0.4)) {
+          matched++;
+        }
+      }
+    }
+  }
+  const audioMatchRatio = total > 0 ? matched / total : 0;
+  const preferVideoTab = reading.count >= MIN_VIDEO_TAB_NOTES && (heard.length === 0 || audioMatchRatio >= MIN_AUDIO_MATCH_RATIO);
+  return { preferVideoTab, audioMatchRatio, tuning, reading };
+}

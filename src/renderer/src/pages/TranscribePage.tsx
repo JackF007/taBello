@@ -1,7 +1,7 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { ShieldCheck } from 'lucide-react';
+import { Check, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
 import AboutAi from '@/components/AboutAi';
 import InstrumentPicker from '@/components/InstrumentPicker';
 import IsolateControl from '@/components/IsolateControl';
@@ -13,14 +13,23 @@ import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useToast } from '@/hooks/use-toast';
 import { requireApi, tabello } from '@/lib/api';
+import { isVideoFile } from '@/lib/format';
 import { useMenuMusic } from '@/lib/menuMusic';
-import { ISOLATE_STAGES, overallPercent, STAGES } from '@/lib/progress';
+import { evaluateVideoTab } from '@/lib/music/videoTab';
+import { ISOLATE_STAGES, overallPercent, STAGES, VIDEO_ISOLATE_STAGES, VIDEO_STAGES } from '@/lib/progress';
 import { useSeparationModel } from '@/lib/separationModel';
 import { cn } from '@/lib/utils';
 import { useTour } from '@/lib/useTour';
+import { watchHand } from '@/lib/vision/handVision';
 import type { IpcResult, ProjectSummary, Sensitivity, TranscriptionProgress } from '../../../shared/ipc';
 import { INSTRUMENTS, type InstrumentId } from '../../../shared/instruments';
 import type { Sample } from '../../../shared/samples';
+
+interface ReasoningStep {
+  id: string;
+  text: string;
+  done?: boolean;
+}
 
 const SENSITIVITY_LABELS: Record<Sensitivity, string> = {
   low: 'Strict',
@@ -46,8 +55,9 @@ const TranscribePage = () => {
   const [instrument, setInstrument] = useState<InstrumentId>('guitar');
   const [sensitivity, setSensitivity] = useState<Sensitivity>('normal');
   const [isolate, setIsolate] = useState(false);
-  const [source, setSource] = useState<{ name: string; isolate: boolean } | null>(null);
+  const [source, setSource] = useState<{ name: string; isolate: boolean; video: boolean } | null>(null);
   const [progress, setProgress] = useState<TranscriptionProgress | null>(null);
+  const [thoughts, setThoughts] = useState<ReasoningStep[]>([]);
   const [cancelling, setCancelling] = useState(false);
   const { data: model } = useSeparationModel();
   const [error, setError] = useState<string | null>(null);
@@ -55,27 +65,158 @@ const TranscribePage = () => {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  useEffect(() => tabello?.onTranscriptionProgress(setProgress), []);
+  const videoJobRef = useRef(false);
+  const videoAbortRef = useRef<AbortController | null>(null);
+  const activeInstrumentRef = useRef<InstrumentId>('guitar');
+
+  const pushThought = (id: string, text: string) => {
+    setThoughts((prev) => {
+      if (prev.some((t) => t.id === id)) return prev;
+      return [...prev.map((t) => ({ ...t, done: true })), { id, text, done: false }];
+    });
+  };
+
+  const finishThoughts = () => {
+    setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
+  };
+
+  useEffect(() => {
+    return tabello?.onTranscriptionProgress((next) => {
+      // For videos, hold off the final 'saving' bar until visual tab/hand analysis finishes too.
+      if (videoJobRef.current && next.stage === 'saving') {
+        setProgress({ stage: 'transcribing', fraction: 1 });
+        return;
+      }
+      setProgress(next);
+      const instName = INSTRUMENTS[activeInstrumentRef.current].name.toLowerCase();
+      if (next.stage === 'extracting') {
+        pushThought('extracting', 'Extracting audio track and checking for musical instruments (rejecting speech, noise or silence)…');
+      } else if (next.stage === 'separating') {
+        pushThought('separating', `Musical signal confirmed — isolating the ${instName} stem from the mix…`);
+      } else if (next.stage === 'transcribing') {
+        pushThought('transcribing', 'Audio verified — listening for notes, chords, rhythmic attacks and pitch contours…');
+      } else if (next.stage === 'saving' && !videoJobRef.current) {
+        pushThought('saving', 'Building final score and saving project…');
+      }
+    });
+  }, []);
   // The menu music gives way while a song is being transcribed.
   useMenuMusic(progress === null);
 
-  const run = async (name: string, withIsolation: boolean, transcribe: () => Promise<IpcResult<ProjectSummary>>) => {
-    setSource({ name, isolate: withIsolation });
+  const run = async (
+    name: string,
+    withIsolation: boolean,
+    part: InstrumentId,
+    transcribe: () => Promise<IpcResult<ProjectSummary>>,
+    videoFile?: File,
+  ) => {
+    const isVideo = !!videoFile && isVideoFile(videoFile.name);
+    videoJobRef.current = isVideo;
+    activeInstrumentRef.current = part;
+    setSource({ name, isolate: withIsolation, video: isVideo });
     setError(null);
+    setThoughts([{ id: 'starting', text: 'Preparing local offline analysis pipeline…', done: false }]);
     setProgress({ stage: 'starting', fraction: 0 });
+
+    let createdProjectId: string | null = null;
+    let previewUrl: string | null = null;
     try {
       const result = await transcribe();
-      if (result.ok) {
-        await queryClient.invalidateQueries({ queryKey: ['projects'] });
-        navigate(`/project/${result.value.id}`);
-      } else if (result.error.code === 'cancelled') {
-        toast({ title: 'Transcription cancelled' });
-      } else {
-        setError(result.error.message);
+      if (!result.ok) {
+        if (result.error.code === 'cancelled') toast({ title: 'Transcription cancelled' });
+        else setError(result.error.message);
+        return;
       }
+
+      createdProjectId = result.value.id;
+
+      // For videos, run visual analysis (on-screen tablature + fretting hand) right here during
+      // initial loading and prioritize the video's tab automatically when it matches the recording.
+      if (isVideo && videoFile) {
+        const controller = new AbortController();
+        videoAbortRef.current = controller;
+        const inst = INSTRUMENTS[part];
+        const stringCount = inst.tunings[0].strings.length;
+        setProgress({ stage: 'watching', fraction: 0 });
+        pushThought(
+          'watching-start',
+          `Detected ${result.value.noteCount} audio notes — scanning video frames for on-screen tablature and fretting hand…`,
+        );
+
+        previewUrl = URL.createObjectURL(videoFile);
+        try {
+          const vision = await watchHand(previewUrl, {
+            signal: controller.signal,
+            stringCount,
+            maxFret: inst.frets,
+            onProgress: (fraction) => {
+              if (!controller.signal.aborted) setProgress({ stage: 'watching', fraction });
+            },
+            onInsight: (insight) => {
+              if (insight.kind === 'tab-detected') {
+                pushThought('watching-tab', 'On-screen tablature spotted — extracting fret numbers, strings and highlighted bars…');
+              } else if (insight.kind === 'neck-detected') {
+                pushThought('watching-neck', 'Instrument neck and fretting hand detected — tracking finger positions…');
+              }
+            },
+          });
+
+          if (controller.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+          await requireApi().saveProjectVision(createdProjectId, vision);
+
+          if (vision.tab) {
+            const loaded = await requireApi().getProject(createdProjectId);
+            const heard = loaded.ok ? loaded.value.notes : [];
+            const evaluation = evaluateVideoTab(vision.tab, heard, inst.tunings);
+            if (evaluation?.preferVideoTab) {
+              const bpm = Math.round((4 * 60) / evaluation.reading.barSeconds);
+              const matchPct = Math.round(evaluation.audioMatchRatio * 100);
+              pushThought(
+                'compare-tab',
+                `Comparing on-screen tab (${evaluation.reading.count} notes, ${vision.tab.bars.length} bars, ${evaluation.tuning.name}, ~${bpm} BPM) with audio (${matchPct}% pitch match) — video tab is more accurate, prioritizing it and syncing timing…`,
+              );
+              await requireApi().applyProjectVideoTab(createdProjectId, {
+                notes: evaluation.reading.notes,
+                metronome: evaluation.reading.clicks,
+                tuningId: evaluation.tuning.id,
+              });
+            } else if (evaluation) {
+              const matchPct = Math.round(evaluation.audioMatchRatio * 100);
+              pushThought(
+                'compare-audio',
+                `On-screen tab had low agreement with the played audio (${matchPct}% match) — keeping the audio transcription.`,
+              );
+            }
+          } else if (vision.windows.length > 0) {
+            pushThought('compare-hand', 'No on-screen tab found — using tracked fretting hand positions to guide fret placement.');
+          } else {
+            pushThought('compare-none', 'No on-screen tab detected — finalizing tablature from the audio recording.');
+          }
+        } catch (visionError) {
+          if (visionError instanceof DOMException && visionError.name === 'AbortError') {
+            await requireApi().deleteProject(createdProjectId);
+            toast({ title: 'Transcription cancelled' });
+            return;
+          }
+          // Video codec could not be decoded in Chromium: keep the audio transcription cleanly.
+          console.warn('Video visual analysis could not complete', visionError);
+          pushThought('vision-fallback', 'Could not visually decode video frames — continuing with audio transcription.');
+        } finally {
+          videoAbortRef.current = null;
+        }
+      }
+
+      setProgress({ stage: 'saving', fraction: 1 });
+      pushThought('saving', 'Finalizing score and opening project…');
+      finishThoughts();
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+      navigate(`/project/${createdProjectId}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      videoJobRef.current = false;
+      videoAbortRef.current = null;
       setProgress(null);
       setCancelling(false);
     }
@@ -83,19 +224,33 @@ const TranscribePage = () => {
 
   const useIsolation = isolate && !!model?.installed;
   const start = (selected: File) =>
-    run(selected.name, useIsolation, () => requireApi().transcribe(selected, { instrument, sensitivity, isolate: useIsolation }));
+    run(
+      selected.name,
+      useIsolation,
+      instrument,
+      () => requireApi().transcribe(selected, { instrument, sensitivity, isolate: useIsolation }),
+      selected,
+    );
 
   // A solo sample is transcribed for its instrument; a band mix for the instrument chosen above,
   // isolated when the model is there. Either way the choice above stays as the user left it.
   const trySample = (sample: Sample) => {
     const withIsolation = sample.band ? !!model?.installed : useIsolation;
     const part = sample.band ? instrument : sample.instrument;
-    void run(sample.title, withIsolation, () => requireApi().transcribeSample(sample.id, { instrument: part, sensitivity, isolate: withIsolation }));
+    void run(sample.title, withIsolation, part, () =>
+      requireApi().transcribeSample(sample.id, { instrument: part, sensitivity, isolate: withIsolation }),
+    );
   };
 
   const busy = progress !== null;
   const tour = useTour('home');
-  const stages = source?.isolate ? ISOLATE_STAGES : STAGES;
+  const stages = source?.video
+    ? source.isolate
+      ? VIDEO_ISOLATE_STAGES
+      : VIDEO_STAGES
+    : source?.isolate
+      ? ISOLATE_STAGES
+      : STAGES;
   const currentStage = stages.findIndex((s) => s.stage === progress?.stage);
   const percent = progress ? overallPercent(stages, progress) : 0;
 
@@ -162,8 +317,8 @@ const TranscribePage = () => {
         <div data-tour="drop">
           <h2 className="text-sm uppercase tracking-widest text-muted-foreground mb-3">2 · Drop your {INSTRUMENTS[instrument].name.toLowerCase()} recording</h2>
           {busy ? (
-            <div className="rounded-2xl border bg-background/60 p-6" aria-live="polite">
-              <div className="flex items-center gap-4 mb-5">
+            <div className="rounded-2xl border bg-background/60 p-6 space-y-5" aria-live="polite">
+              <div className="flex items-center gap-4">
                 <div className="min-w-0">
                   <p className="font-medium truncate">{source?.name}</p>
                   <p className="text-sm text-muted-foreground">{stages[currentStage]?.label}…</p>
@@ -176,6 +331,7 @@ const TranscribePage = () => {
                   disabled={cancelling}
                   onClick={() => {
                     setCancelling(true);
+                    videoAbortRef.current?.abort();
                     void requireApi().cancelTranscription();
                   }}
                 >
@@ -194,7 +350,12 @@ const TranscribePage = () => {
                   <div className="h-full w-full progress-stripes" />
                 </div>
               </div>
-              <ol className={cn('mt-4 grid gap-2 text-xs', stages.length === 5 ? 'grid-cols-5' : 'grid-cols-4')}>
+              <ol
+                className={cn(
+                  'grid gap-2 text-xs',
+                  stages.length === 6 ? 'grid-cols-6' : stages.length === 5 ? 'grid-cols-5' : 'grid-cols-4',
+                )}
+              >
                 {stages.map((s, i) => (
                   <li
                     key={s.stage}
@@ -205,12 +366,42 @@ const TranscribePage = () => {
                     )}
                   >
                     <span
-                      className={cn('h-2 w-2 rounded-full', i <= currentStage ? 'bg-[color:var(--stage)]' : 'bg-secondary', i === currentStage && 'animate-pulse')}
+                      className={cn('h-2 w-2 shrink-0 rounded-full', i <= currentStage ? 'bg-[color:var(--stage)]' : 'bg-secondary', i === currentStage && 'animate-pulse')}
                     />
-                    {s.label}
+                    <span className="truncate">{s.label}</span>
                   </li>
                 ))}
               </ol>
+
+              {thoughts.length > 0 && (
+                <div
+                  className="mx-auto max-w-2xl rounded-xl border border-border/70 bg-card/80 px-4 py-3.5 shadow-sm"
+                  data-testid="analysis-reasoning"
+                >
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2.5">
+                    <Sparkles className="h-3.5 w-3.5 text-gh-yellow animate-pulse" aria-hidden />
+                    <span>TaBello reasoning</span>
+                  </div>
+                  <ul className="space-y-2 text-xs leading-relaxed">
+                    {thoughts.map((step) => (
+                      <li
+                        key={step.id}
+                        className={cn(
+                          'flex items-start gap-2 transition-opacity duration-300',
+                          step.done ? 'text-muted-foreground/80' : 'text-foreground font-medium',
+                        )}
+                      >
+                        {step.done ? (
+                          <Check className="h-3.5 w-3.5 mt-0.5 shrink-0 text-gh-green" aria-hidden />
+                        ) : (
+                          <Loader2 className="h-3.5 w-3.5 mt-0.5 shrink-0 text-gh-yellow animate-spin" aria-hidden />
+                        )}
+                        <span>{step.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           ) : (
             <UploadSection onFileSelected={start} maxMinutes={useIsolation ? 10 : 15} />
