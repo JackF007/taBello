@@ -286,9 +286,14 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     const grid = beats && beats.length >= 2 ? beatGrid(beats) : constantGrid(bpm, steadyMeter.offset);
     let earliest = Infinity;
     for (const n of detectionNotes) if (n.start < earliest) earliest = n.start;
-    const downbeat = earliest < Infinity ? grid.toTime(anchorBeat(grid, earliest) + barPhase) : undefined;
+    const downbeat =
+      tabClicks && tabClicks.accents.length > 0
+        ? tabClicks.accents[0]
+        : earliest < Infinity
+          ? grid.toTime(anchorBeat(grid, earliest) + barPhase)
+          : undefined;
     return { bpm, offset: steadyMeter.offset, beats, meter: meterId, barPhase, downbeat };
-  }, [bpm, steadyMeter, beats, detectedMeter, meter, meterId, detectionNotes]);
+  }, [bpm, steadyMeter, beats, detectedMeter, meter, meterId, detectionNotes, tabClicks]);
   const [tempoText, setTempoText] = useState(String(bpm));
   useEffect(() => setTempoText(String(bpm)), [bpm]);
 
@@ -659,14 +664,18 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   const takeVideoTabRef = useRef(takeVideoTab);
   takeVideoTabRef.current = takeVideoTab;
 
-  // Prefer the written tab shown in the video over audio-only detection as soon as it is read,
-  // unless the user already edited the notes or has a video-tab version saved.
+  // Prefer the written tab shown in the video over audio-only detection as soon as it is read.
+  // Also refreshes an older video-tab version when a fresh vision re-scan finishes.
+  const freshVision = hand.state === 'done' && hand.fresh === true;
   useEffect(() => {
     if (autoAppliedTabRef.current) return;
-    if (!fromTab || fromTab.count < 20 || tabUsed || currentVersion !== null || unsaved) return;
+    if (!fromTab || fromTab.count < 20 || unsaved) return;
+    const shouldApplyFirstTime = !tabUsed && currentVersion === null;
+    const shouldRefreshOldTab = freshVision && onTabVersion;
+    if (!shouldApplyFirstTime && !shouldRefreshOldTab) return;
     autoAppliedTabRef.current = true;
     void takeVideoTabRef.current(true);
-  }, [fromTab, tabUsed, currentVersion, unsaved]);
+  }, [fromTab, tabUsed, currentVersion, unsaved, freshVision, onTabVersion]);
 
   /** Back to the current version's notes (undoable). */
   const discardChanges = () => {
@@ -1234,6 +1243,19 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         <p className="text-sm text-muted-foreground">
           The original file is no longer at <code>{project.sourcePath}</code>, so it can't be played back.
         </p>
+      )}
+
+      {hand.state === 'watching' && (
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-gh-blue/40 bg-gh-blue/10 px-4 py-2.5 text-sm text-gh-blue"
+          role="status"
+          data-testid="video-scanning"
+        >
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <strong>Analyzing the video ({Math.round(hand.progress * 100)}%)</strong> — reading any on-screen tab and fretting hand positions. If the video shows a tab, it will be applied automatically once finished.
+          </span>
+        </div>
       )}
 
       {fromTab && fromTab.count >= 20 && !tabUsed && !tabDismissed && (

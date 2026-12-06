@@ -15,9 +15,9 @@ const STEP = 0.5;
 const SHOT_SECONDS = 1.2;
 /** Width the frames are analysed at. */
 const WIDTH = 640;
-/** Widest frame read for a tab: its numbers are small, so at the video's own size up to this. */
-const TAB_WIDTH = 1920;
-/** Looking for a tab stops after this many frames in a row without one (from the start). */
+/** Widest frame read for a tab: 720p resolves every digit cleanly while keeping scanning fast on 1080p/4K videos. */
+const TAB_WIDTH = 1280;
+/** After this many consecutive frames without a tab from the start, probe every 4th frame instead of every frame (still catches tabs after long spoken intros). */
 const TAB_GIVE_UP = 60;
 /** MediaPipe's fingertips: index, middle, ring, little finger. */
 const TIPS = [8, 12, 16, 20];
@@ -170,7 +170,14 @@ export interface WatchOptions {
  * the tab the video shows, if any.
  */
 export async function watchHand(url: string, { onProgress, signal, stringCount = 6, maxFret = 19 }: WatchOptions = {}): Promise<HandVision> {
-  const [video, hands] = await Promise.all([loadVideo(url, signal), handLandmarker()]);
+  const [video, hands] = await Promise.all([
+    loadVideo(url, signal),
+    handLandmarker().catch((error: unknown) => {
+      // If MediaPipe cannot load, still read any on-screen tab in the video.
+      console.warn('Hand landmarker unavailable; continuing with tab reader only', error);
+      return null;
+    }),
+  ]);
   const observations: HandObservation[] = [];
   const closeUpTimes: number[] = [];
   const tabSamples: TabSample[] = [];
@@ -181,7 +188,7 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
   let tabWorker: Worker | null = null;
 
   try {
-    if (!video.videoWidth || !Number.isFinite(video.duration)) return { version: 3, windows: [], frames, closeUps };
+    if (!video.videoWidth || !Number.isFinite(video.duration)) return { version: 4, windows: [], frames, closeUps };
 
     // Cap the largest dimension (handles portrait 9:16 videos without 3× pixel overhead).
     const scale = Math.min(1, WIDTH / Math.max(video.videoWidth, video.videoHeight));
@@ -251,8 +258,9 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
         try {
           context.drawImage(video, 0, 0, width, height);
           frames++;
-          // A video without a tab is not read for one past its first half minute.
-          if (tabSeen || withoutTab < TAB_GIVE_UP) {
+          // Read every frame while a tab is active or during the first 30s; afterwards keep probing
+          // every 4th frame (2s) so videos with long spoken intros still find their tab.
+          if (tabSeen || withoutTab < TAB_GIVE_UP || frames % 4 === 0) {
             const frame = await readTab(frames);
             tabSamples.push({ time: Number(time.toFixed(2)), frame });
             if (frame) {
@@ -268,18 +276,20 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
               withoutTab++;
             }
           }
-          const cropTop = lastTabCrop?.top ?? 0;
-          const cropHeight = lastTabCrop?.height ?? height;
-          const pixels = context.getImageData(0, cropTop, width, cropHeight);
-          // Hands are looked for only in shots where the neck is clearly visible, the slower step.
-          const neck = await findNeck(frames, pixels.data, cropHeight);
-          if (neck) {
-            closeUps++;
-            closeUpTimes.push(Number(time.toFixed(2)));
-            const detected = fingertipFrets(neck, hands.detect(canvas), width, height, cropTop, cropHeight, maxFret);
-            // Two fingertips on the frets at least: one alone may be the thumb or a stray point.
-            if (detected.frets.length >= 2) {
-              observations.push({ time: Number(time.toFixed(2)), handedness: detected.handedness, frets: detected.frets });
+          if (hands) {
+            const cropTop = lastTabCrop?.top ?? 0;
+            const cropHeight = lastTabCrop?.height ?? height;
+            const pixels = context.getImageData(0, cropTop, width, cropHeight);
+            // Hands are looked for only in shots where the neck is clearly visible, the slower step.
+            const neck = await findNeck(frames, pixels.data, cropHeight);
+            if (neck) {
+              closeUps++;
+              closeUpTimes.push(Number(time.toFixed(2)));
+              const detected = fingertipFrets(neck, hands.detect(canvas), width, height, cropTop, cropHeight, maxFret);
+              // Two fingertips on the frets at least: one alone may be the thumb or a stray point.
+              if (detected.frets.length >= 2) {
+                observations.push({ time: Number(time.toFixed(2)), handedness: detected.handedness, frets: detected.frets });
+              }
             }
           }
         } catch (error) {
@@ -321,5 +331,5 @@ export async function watchHand(url: string, { onProgress, signal, stringCount =
   // A close-up lasts: a neck seen in one frame alone is more likely something else (a wide shot).
   const lasting = windows.filter((w) => closeUpTimes.some((t) => t !== w.time && Math.abs(t - w.time) <= SHOT_SECONDS));
   const tab = tabSeen ? followTab(tabSamples, stringCount) : null;
-  return { version: 3, windows: lasting, frames, closeUps, ...(tab ? { tab } : {}) };
+  return { version: 4, windows: lasting, frames, closeUps, ...(tab ? { tab } : {}) };
 }

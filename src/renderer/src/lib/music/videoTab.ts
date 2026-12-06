@@ -170,7 +170,7 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
   }
   for (const note of ringing.values()) note.duration = Math.max(0.05, Math.min(MAX_RING, last - note.start));
   for (const note of notes) note.duration = Number(note.duration.toFixed(3));
-  const outside = heard.filter((n) => n.start < first - 0.05 || n.start > last + 0.05);
+  const outside = heard.filter((n) => n.start < first - 0.35 || n.start > last + 0.35);
 
   // The beats, as a metronome would give them: `beatsPerBar` to each bar of the tab, the first one
   // accented, with no gap, so that the bars TaBello writes are the video's, one for one. TaBello

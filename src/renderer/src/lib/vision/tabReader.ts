@@ -68,8 +68,10 @@ function inkOf(gray: Float32Array, width: number, height: number): Float32Array 
     rowMedian[y] = median(sample);
   }
   const ink = new Float32Array(width * height);
+  // Look past the thickest possible staff line (at 1080p+ a line can be 4–6 rows thick).
+  const probe = Math.max(3, Math.round(Math.max(width / 320, height / 180)));
   for (let y = 0; y < height; y++) {
-    const paper = Math.max(rowMedian[y], rowMedian[Math.max(0, y - 3)], rowMedian[Math.min(height - 1, y + 3)]);
+    const paper = Math.max(rowMedian[y], rowMedian[Math.max(0, y - probe)], rowMedian[Math.min(height - 1, y + probe)]);
     if (paper < 170) continue;
     for (let x = 0; x < width; x++) ink[y * width + x] = Math.max(0, paper - gray[y * width + x]);
   }
@@ -87,13 +89,15 @@ export function findStaff(ink: Float32Array, width: number, height: number, stri
     for (let x = 0; x < width; x++) if (ink[y * width + x] > INKED) count++;
     share[y] = count / width;
   }
-  // Lines: runs of rows mostly drawn across, at their weighted centre.
+  // Lines: runs of rows mostly drawn across, at their weighted centre. Thickness scales with resolution
+  // (1–2px at 360p, 3–6px at 1080p).
+  const maxLineSpan = Math.max(3, Math.round(Math.max(width / 220, height / 110)));
   const centres: { y: number; share: number }[] = [];
   for (let y = 0; y < height; y++) {
     if (share[y] < 0.35) continue;
     let end = y;
     while (end + 1 < height && share[end + 1] >= 0.35) end++;
-    if (end - y <= 3) {
+    if (end - y <= maxLineSpan) {
       let weight = 0;
       let sum = 0;
       for (let r = y; r <= end; r++) [weight, sum] = [weight + share[r], sum + share[r] * r];
@@ -101,12 +105,13 @@ export function findStaff(ink: Float32Array, width: number, height: number, stri
     }
     y = end;
   }
+  const maxSpacing = Math.max(60, Math.round(height * 0.18));
   let best: { lines: number[]; score: number } | null = null;
   for (let i = 0; i + strings <= centres.length; i++) {
     const group = centres.slice(i, i + strings);
     const gaps = group.slice(1).map((c, k) => c.y - group[k].y);
     const spacing = gaps.reduce((a, b) => a + b, 0) / gaps.length;
-    if (spacing < 7 || spacing > 60 || gaps.some((g) => Math.abs(g - spacing) > spacing * 0.12)) continue;
+    if (spacing < 7 || spacing > maxSpacing || gaps.some((g) => Math.abs(g - spacing) > spacing * 0.12)) continue;
     const score = group.reduce((a, c) => a + c.share, 0);
     if (!best || score > best.score) best = { lines: group.map((c) => c.y), score };
   }
@@ -114,10 +119,18 @@ export function findStaff(ink: Float32Array, width: number, height: number, stri
   const lines = best.lines;
   const spacing = (lines[lines.length - 1] - lines[0]) / (lines.length - 1);
   // Its extent: where most lines are drawn.
+  const lineHalf = Math.max(1, Math.round(spacing * 0.12));
   let left = width;
   let right = -1;
   for (let x = 0; x < width; x++) {
-    const drawn = lines.filter((l) => ink[Math.round(l) * width + x] > INKED || ink[(Math.round(l) + 1) * width + x] > INKED).length;
+    const drawn = lines.filter((l) => {
+      const r = Math.round(l);
+      for (let dy = -lineHalf; dy <= lineHalf; dy++) {
+        const y = r + dy;
+        if (y >= 0 && y < height && ink[y * width + x] > INKED) return true;
+      }
+      return false;
+    }).length;
     if (drawn >= lines.length - 1) [left, right] = [Math.min(left, x), x];
   }
   return right > left ? { lines, spacing, left, right } : null;
@@ -126,15 +139,23 @@ export function findStaff(ink: Float32Array, width: number, height: number, stri
 /**
  * Bar lines: thin vertical columns drawn from the top line to the bottom one, and no further (a
  * note's stem also crosses the staff, but runs on below it to the rhythm; a full 6-string chord
- * spans the staff too, but its digits are several pixels wide rather than a 1–2px line).
+ * spans the staff too, but its digits are much wider than a bar line).
  */
 function findBars(ink: Float32Array, width: number, height: number, staff: TabStaff): { bars: number[]; columns: number[] } {
+  const s = staff.spacing;
   const top = Math.round(staff.lines[0]);
   const bottom = Math.round(staff.lines[staff.lines.length - 1]);
-  const below = Math.min(height - 1, Math.round(bottom + staff.spacing * 0.6));
-  const inked = (x: number, y: number) => ink[y * width + x] > INKED || (x + 1 < width && ink[y * width + x + 1] > INKED);
+  const below = Math.min(height - 1, Math.round(bottom + s * 0.6));
+  const barStep = Math.max(1, Math.round(s * 0.08));
+  const inked = (x: number, y: number) => {
+    for (let dx = 0; dx <= barStep; dx++) if (x + dx < width && ink[y * width + x + dx] > INKED) return true;
+    return false;
+  };
   const midYs = staff.lines.slice(1).map((l, i) => Math.round((staff.lines[i] + l) / 2));
-  const onStaffLine = (y: number) => staff.lines.some((l) => Math.abs(y - l) <= 1.5);
+  const lineBand = Math.max(1.5, s * 0.15);
+  const onStaffLine = (y: number) => staff.lines.some((l) => Math.abs(y - l) <= lineBand);
+  // Maximum stroke width of a real bar line (scales with staff spacing; digits are ~0.5–0.8s wide).
+  const maxBarWidth = Math.max(3, Math.round(s * 0.34));
   const columns: number[] = [];
   for (let x = staff.left; x <= staff.right; x++) {
     let drawn = 0;
@@ -144,13 +165,12 @@ function findBars(ink: Float32Array, width: number, height: number, staff: TabSt
       if (inked(x, y)) drawn++;
       if (!onStaffLine(y)) {
         nonLine++;
-        // Measure horizontal ink width around x: a bar line stays 1–3px wide, digits are wider.
         if (ink[y * width + x] > INKED) {
           let l = x;
           let r = x;
-          while (l > 0 && x - l < 4 && ink[y * width + l - 1] > INKED) l--;
-          while (r + 1 < width && r - x < 4 && ink[y * width + r + 1] > INKED) r++;
-          if (r - l + 1 >= 4) wide++;
+          while (l > 0 && x - l <= maxBarWidth && ink[y * width + l - 1] > INKED) l--;
+          while (r + 1 < width && r - x <= maxBarWidth && ink[y * width + r + 1] > INKED) r++;
+          if (r - l + 1 > maxBarWidth) wide++;
         }
       }
     }
@@ -160,7 +180,7 @@ function findBars(ink: Float32Array, width: number, height: number, staff: TabSt
       crossesAllGaps &&
       (nonLine === 0 || wide / nonLine < 0.35) &&
       !inked(x, below) &&
-      !inked(Math.max(0, x - 1), below)
+      !inked(Math.max(0, x - barStep), below)
     ) {
       columns.push(x);
     }
@@ -168,7 +188,7 @@ function findBars(ink: Float32Array, width: number, height: number, staff: TabSt
   // A double bar line counts once.
   const bars: number[] = [];
   for (const x of columns) {
-    if (bars.length > 0 && x - bars[bars.length - 1] < staff.spacing * 0.6) continue;
+    if (bars.length > 0 && x - bars[bars.length - 1] < s * 0.6) continue;
     bars.push(x);
   }
   return { bars, columns };
@@ -206,11 +226,13 @@ function blobsOn(ink: Float32Array, width: number, height: number, staff: TabSta
   }
   const staffLineInk = lineInkSamples.length > 0 ? median(lineInkSamples) : 90;
   const strokeThreshold = Math.max(staffLineInk * 1.4, staffLineInk + 35);
+  const halfLine = Math.max(1, Math.round(s * 0.12));
+  const probeGap = Math.max(2, Math.round(s * 0.2));
   for (const line of staff.lines) {
-    const top = Math.floor(line) - 1;
-    const bottom = Math.ceil(line) + 1;
+    const top = Math.floor(line) - halfLine;
+    const bottom = Math.ceil(line) + halfLine;
     const plain = new Uint8Array(w);
-    for (let x = 0; x < w; x++) plain[x] = at(x, top - 2) || at(x, bottom + 2) ? 0 : 1;
+    for (let x = 0; x < w; x++) plain[x] = at(x, top - probeGap) || at(x, bottom + probeGap) ? 0 : 1;
     for (let y = Math.max(top, y0); y <= Math.min(bottom, y1); y++) {
       const row = (y - y0) * w;
       for (let x = 0; x < w; ) {
@@ -238,7 +260,8 @@ function blobsOn(ink: Float32Array, width: number, height: number, staff: TabSta
     const y = Math.round((staff.lines[i] + staff.lines[i + 1]) / 2);
     if (y >= y0 && y <= y1) mask.fill(0, (y - y0) * w, (y - y0 + 1) * w);
   }
-  for (const bar of barColumns) for (let y = 0; y <= y1 - y0; y++) for (let x = bar - 1; x <= bar + 2; x++) if (x >= x0 && x <= x1) mask[y * w + (x - x0)] = 0;
+  const barPad = Math.max(1, Math.round(s * 0.14));
+  for (const bar of barColumns) for (let y = 0; y <= y1 - y0; y++) for (let x = bar - barPad; x <= bar + barPad + 1; x++) if (x >= x0 && x <= x1) mask[y * w + (x - x0)] = 0;
   return components(mask, w, y1 - y0 + 1).map(({ pixels, box: [left, top, right, bottom] }) => ({
     left: left + x0,
     right: right + x0,
@@ -378,8 +401,8 @@ function splitWide(blob: Blob, width: number, s: number): Blob[] {
 }
 
 /** Takes off the ends of a mark that are only pieces of its line (a number touching the line). */
-function trimLine(blob: Blob, width: number, line: number): Blob {
-  const onLine = (y: number) => y >= Math.floor(line) - 1 && y <= Math.ceil(line) + 1;
+function trimLine(blob: Blob, width: number, line: number, halfLine: number): Blob {
+  const onLine = (y: number) => y >= Math.floor(line) - halfLine && y <= Math.ceil(line) + halfLine;
   const columns = new Map<number, number[]>();
   for (const p of blob.pixels) {
     const x = p % width;
@@ -397,12 +420,12 @@ function trimLine(blob: Blob, width: number, line: number): Blob {
 }
 
 /** Widest row of a mark away from its line: a stem stays a pixel or two wide there. */
-function coreWidth(blob: Blob, width: number, line: number): number {
+function coreWidth(blob: Blob, width: number, line: number, halfLine: number): number {
   const rows = new Map<number, [number, number]>();
   for (const p of blob.pixels) {
     const x = p % width;
     const y = (p - x) / width;
-    if (y >= Math.floor(line) - 1 && y <= Math.ceil(line) + 1) continue;
+    if (y >= Math.floor(line) - halfLine && y <= Math.ceil(line) + halfLine) continue;
     const [lo, hi] = rows.get(y) ?? [x, x];
     rows.set(y, [Math.min(lo, x), Math.max(hi, x)]);
   }
@@ -445,14 +468,16 @@ export type TabDebug = (mark: { left: number; right: number; top: number; bottom
 
 function readNumbers(ink: Float32Array, width: number, height: number, staff: TabStaff, bars: number[], blobs: Blob[], debug?: TabDebug): TabNumber[] {
   const s = staff.spacing;
+  const halfLine = Math.max(1, Math.round(s * 0.12));
+  const stemMargin = Math.max(2, Math.round(s * 0.2));
   const marks: { left: number; right: number; line: number; char: string; altDigit?: { char: string; score: number } }[] = [];
   const lines = staff.lines;
   const halfway = (i: number) => Math.round((lines[i] + lines[i + 1]) / 2);
-  // The TAB clef at the start of a line of music.
-  const clefEnd = bars.length > 0 && bars[0] - staff.left < 3 ? staff.left + 3.2 * s : -Infinity;
+  // The TAB clef at the start of a line of music (an opening bar line right at staff.left).
+  const clefEnd = bars.length > 0 && bars[0] - staff.left <= Math.max(3, s * 0.35) ? staff.left + 3.2 * s : -Infinity;
   for (const piece of blobs.flatMap((b) => splitWide(b, width, s))) {
     const nearest = lines.reduce((best, l, i) => (Math.abs(l - (piece.top + piece.bottom) / 2) < Math.abs(lines[best] - (piece.top + piece.bottom) / 2) ? i : best), 0);
-    const trimmedLine = trimLine(piece, width, lines[nearest]);
+    const trimmedLine = trimLine(piece, width, lines[nearest], halfLine);
     const blob = trimFaintEdges(trimmedLine, ink, width);
     const w = blob.right - blob.left + 1;
     const h = blob.bottom - blob.top + 1;
@@ -461,9 +486,9 @@ function readNumbers(ink: Float32Array, width: number, height: number, staff: Ta
     // A stem, cut at the halfway rows: stays thin (1–2px) and continues vertically across the
     // halfway boundary above or below onto neighbouring strings or down to the rhythm beam.
     const cx = Math.round((blob.left + blob.right) / 2);
-    const thin = line >= 0 && coreWidth(trimmedLine, width, lines[line]) < 0.28 * s;
-    const hitsTop = line > 0 ? trimmedLine.top <= halfway(line - 1) + 2 : trimmedLine.top <= lines[0] - 0.65 * s;
-    const hitsBottom = line < lines.length - 1 ? trimmedLine.bottom >= halfway(line) - 2 : trimmedLine.bottom >= lines[line] + 0.65 * s;
+    const thin = line >= 0 && coreWidth(trimmedLine, width, lines[line], halfLine) < 0.28 * s;
+    const hitsTop = line > 0 ? trimmedLine.top <= halfway(line - 1) + stemMargin : trimmedLine.top <= lines[0] - 0.65 * s;
+    const hitsBottom = line < lines.length - 1 ? trimmedLine.bottom >= halfway(line) - stemMargin : trimmedLine.bottom >= lines[line] + 0.65 * s;
     const stemContinuesBelow =
       line >= 0 &&
       thin &&
@@ -603,9 +628,9 @@ function findHighlight(image: RgbaImage, ink: Float32Array, staff: TabStaff): [n
     if (!valid[k]) continue;
     rawDiff[k] = Math.abs(colR[k] - bgR) + Math.abs(colG[k] - bgG) + Math.abs(colB[k] - bgB);
   }
-  // Light horizontal smoothing across 7px so dense chord columns inside a highlight stay connected.
+  // Light horizontal smoothing scaled to staff spacing so dense chord columns stay connected.
   const diff = new Float32Array(span);
-  const HALF = 3;
+  const HALF = Math.max(3, Math.round(staff.spacing * 0.35));
   for (let k = 0; k < span; k++) {
     let sum = 0;
     let n = 0;
@@ -625,7 +650,12 @@ function findHighlight(image: RgbaImage, ink: Float32Array, staff: TabStaff): [n
     if (diff[k] < HIGHLIGHT_DIFF) continue;
     let end = k;
     while (end + 1 < span && diff[end + 1] >= HIGHLIGHT_DIFF) end++;
-    if (end - k > staff.spacing && (!best || end - k > best[1] - best[0])) best = [staff.left + k, staff.left + end];
+    // Trim smoothed bleed at the outer edges back to the actual highlighted columns.
+    let lo = k;
+    let hi = end;
+    while (lo < hi && (!valid[lo] || rawDiff[lo] < HIGHLIGHT_DIFF * 0.7)) lo++;
+    while (hi > lo && (!valid[hi] || rawDiff[hi] < HIGHLIGHT_DIFF * 0.7)) hi--;
+    if (hi - lo > staff.spacing && (!best || hi - lo > best[1] - best[0])) best = [staff.left + lo, staff.left + hi];
     k = end;
   }
   return best;

@@ -48,8 +48,8 @@ describe('projects persistence and validation', () => {
     expect(projects.isValidNotes([{ start: 0, duration: 0.5, pitch: 64, velocity: 0.8 }])).toBe(true);
     expect(projects.isValidNotes([{ start: -1, duration: 0.5, pitch: 64, velocity: 0.8 }])).toBe(false);
     expect(projects.isValidVision({ version: 1, frames: 10, closeUps: 4, windows: [{ time: 1.5, low: 5, high: 8 }] })).toBe(true);
-    expect(projects.isValidVision({ version: 3, frames: 10, closeUps: 4, windows: [] })).toBe(true);
-    expect(projects.isValidVision({ version: 4, frames: 10, closeUps: 4, windows: [] })).toBe(false);
+    expect(projects.isValidVision({ version: 4, frames: 10, closeUps: 4, windows: [] })).toBe(true);
+    expect(projects.isValidVision({ version: 5, frames: 10, closeUps: 4, windows: [] })).toBe(false);
     // With the tab read in the video.
     const tab = { version: 1, strings: 6, bars: [{ start: 2, end: 4, columns: [{ at: 0.1, notes: [{ line: 0, fret: 1, tied: false }, { line: 4, fret: null, tied: false }] }] }] };
     expect(projects.isValidVision({ version: 2, frames: 10, closeUps: 0, windows: [], tab })).toBe(true);

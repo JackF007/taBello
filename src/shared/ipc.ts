@@ -192,8 +192,8 @@ export interface HandWindow {
 
 /** What watching a video's fretting hand found (close-ups of the neck only). */
 export interface HandVision {
-  /** 3: improved tab reader, bar tracking and full-neck detection; 2: initial tab reader; 1: hand only. */
-  version: 1 | 2 | 3;
+  /** 4: resolution-independent tab reader (720p/1080p+); 3: improved tab/neck; 2: initial tab; 1: hand only. */
+  version: 1 | 2 | 3 | 4;
   windows: HandWindow[];
   /** Frames looked at, and those showing the neck close enough to read. */
   frames: number;

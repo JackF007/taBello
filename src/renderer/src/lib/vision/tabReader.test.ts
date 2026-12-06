@@ -111,6 +111,63 @@ describe('readTabFrame', () => {
     expect(to).toBeLessThan(frame.bars[2] + 5);
   });
 
+  it('reads a high-resolution (1080p) tab with thicker staff and bar lines', () => {
+    const width = 1920;
+    const height = 360;
+    const data = new Uint8ClampedArray(width * height * 4);
+    const spacing = 30;
+    const top = 110;
+    const left = 60;
+    const right = width - 40;
+    const set = (x: number, y: number, v: number, tint = false) => {
+      if (x < 0 || y < 0 || x >= width || y >= height) return;
+      const i = (y * width + x) * 4;
+      data[i] = tint && v > 200 ? 242 : v;
+      data[i + 1] = tint && v > 200 ? 232 : v;
+      data[i + 2] = tint && v > 200 ? 223 : v;
+      data[i + 3] = 255;
+    };
+    const barWidth = (right - left) / bars.length;
+    const tinted = (x: number) => x > left + barWidth && x < left + 2 * barWidth;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) set(x, y, 245, y > top - 40 && y < top + 5 * spacing + 25 && tinted(x));
+    // 4px thick staff lines, as seen in 1080p video captures.
+    for (let l = 0; l < 6; l++) for (let dy = 0; dy < 4; dy++) for (let x = left; x <= right; x++) set(x, top + l * spacing + dy, 150, tinted(x));
+    // 4px thick bar lines.
+    for (let b = 0; b <= bars.length; b++) {
+      const bx = Math.round(left + b * barWidth);
+      for (let dx = 0; dx < 4; dx++) for (let y = top; y <= top + 5 * spacing + 3; y++) set(bx + dx, y, 60);
+    }
+    const glyph = (char: string) => GLYPH_TEMPLATES.find((t) => t.char === char)!;
+    bars.forEach((notes, b) => {
+      for (const { line, fret, at } of notes) {
+        const text = String(fret);
+        const cx = Math.round(left + (b + at) * barWidth);
+        const cy = top + line * spacing + 1;
+        const h = 22;
+        const chars = [...text].map(glyph);
+        const widths = chars.map((c) => Math.round(c.aspect * h));
+        let x0 = cx - Math.round((widths.reduce((a, w) => a + w + 2, 0) - 2) / 2);
+        for (let y = cy - 13; y <= cy + 13; y++) for (let x = x0 - 3; x <= x0 + widths.reduce((a, w) => a + w + 2, 0) + 1; x++) set(x, y, 245, tinted(x));
+        chars.forEach((c, k) => {
+          const max = Math.max(...c.data);
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < widths[k]; x++) {
+              const tx = Math.floor((x / widths[k]) * c.aspect * (GLYPH_SIZE - 2) + (GLYPH_SIZE - c.aspect * (GLYPH_SIZE - 2)) / 2);
+              const ty = Math.floor((y / h) * (GLYPH_SIZE - 2) + 1);
+              if (c.data[ty * GLYPH_SIZE + tx] > max * 0.25) set(x0 + x, cy - Math.floor(h / 2) + y, 20);
+            }
+          }
+          x0 += widths[k] + 2;
+        });
+      }
+    });
+    const frame = readTabFrame({ width, height, data })!;
+    expect(frame).not.toBeNull();
+    expect(frame.bars).toHaveLength(4);
+    expect(frame.highlight).not.toBeNull();
+    expect(columnsOf(frame)).toEqual(['0:1', '1:5', '2:3', '2:x', '3:0', '3:7', '4:12', '5:3']);
+  });
+
   it('finds no tab in a picture without one', () => {
     const blank: RgbaImage = { width: 320, height: 200, data: new Uint8ClampedArray(320 * 200 * 4).fill(120) };
     expect(readTabFrame(blank)).toBeNull();

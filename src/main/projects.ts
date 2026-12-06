@@ -267,7 +267,7 @@ export function isValidVision(value: unknown): value is HandVision {
   const { version, windows, frames, closeUps, tab } = value as Record<string, unknown>;
   const count = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 1_000_000;
   return (
-    (version === 1 || version === 2 || version === 3) &&
+    (version === 1 || version === 2 || version === 3 || version === 4) &&
     (tab === undefined || isValidVideoTab(tab)) &&
     count(frames) &&
     count(closeUps) &&

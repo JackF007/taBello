@@ -8,7 +8,7 @@ import { watchHand } from './handVision';
 export type HandVisionState =
   | { state: 'none' } // no video to watch, or it could not be watched: the tab comes from the sound
   | { state: 'watching'; progress: number }
-  | { state: 'done'; vision: HandVision };
+  | { state: 'done'; vision: HandVision; fresh?: boolean };
 
 /**
  * The fretting hand seen in a project's video: watched once, in the background, the first time the
@@ -19,7 +19,7 @@ export function useHandVision(project: Project, stringCount = 6, maxFret = 19): 
   const queryClient = useQueryClient();
   const video = project.sourceAvailable && isVideoFile(project.sourceName);
   // Re-watch videos whose cached vision came from an older reader version.
-  const watched = project.vision && (project.vision.version >= 3 || !video) ? project.vision : null;
+  const watched = project.vision && (project.vision.version >= 4 || !video) ? project.vision : null;
   const [state, setState] = useState<HandVisionState>(() =>
     watched ? { state: 'done', vision: watched } : video ? { state: 'watching', progress: 0 } : project.vision ? { state: 'done', vision: project.vision } : { state: 'none' },
   );
@@ -37,7 +37,7 @@ export function useHandVision(project: Project, stringCount = 6, maxFret = 19): 
     })
       .then(async (vision) => {
         if (controller.signal.aborted) return;
-        setState({ state: 'done', vision });
+        setState({ state: 'done', vision, fresh: true });
         await requireApi().saveProjectVision(project.id, vision);
         queryClient.setQueryData<Project>(['project', project.id], (old) => (old ? { ...old, vision } : old));
       })
