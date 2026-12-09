@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useToast } from '@/hooks/use-toast';
 import { requireApi, tabello } from '@/lib/api';
-import { isVideoFile } from '@/lib/format';
+import { formatDuration, isVideoFile } from '@/lib/format';
 import { useMenuMusic } from '@/lib/menuMusic';
 import { evaluateVideoTab } from '@/lib/music/videoTab';
 import { ISOLATE_STAGES, overallPercent, STAGES, VIDEO_ISOLATE_STAGES, VIDEO_STAGES } from '@/lib/progress';
@@ -29,6 +29,14 @@ interface ReasoningStep {
   id: string;
   text: string;
   done?: boolean;
+}
+
+interface ScanTelemetry {
+  time: number;
+  duration: number;
+  frames: number;
+  tabFrames: number;
+  handFrames: number;
 }
 
 const SENSITIVITY_LABELS: Record<Sensitivity, string> = {
@@ -58,6 +66,7 @@ const TranscribePage = () => {
   const [source, setSource] = useState<{ name: string; isolate: boolean; video: boolean } | null>(null);
   const [progress, setProgress] = useState<TranscriptionProgress | null>(null);
   const [thoughts, setThoughts] = useState<ReasoningStep[]>([]);
+  const [scanStats, setScanStats] = useState<ScanTelemetry | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const { data: model } = useSeparationModel();
   const [error, setError] = useState<string | null>(null);
@@ -115,6 +124,7 @@ const TranscribePage = () => {
     activeInstrumentRef.current = part;
     setSource({ name, isolate: withIsolation, video: isVideo });
     setError(null);
+    setScanStats(null);
     setThoughts([{ id: 'starting', text: 'Preparing local offline analysis pipeline…', done: false }]);
     setProgress({ stage: 'starting', fraction: 0 });
 
@@ -154,9 +164,42 @@ const TranscribePage = () => {
             },
             onInsight: (insight) => {
               if (insight.kind === 'tab-detected') {
-                pushThought('watching-tab', 'On-screen tablature spotted — extracting fret numbers, strings and highlighted bars…');
+                pushThought('watching-tab', 'On-screen tablature spotted — reading fret numbers, strings and highlighted bars…');
               } else if (insight.kind === 'neck-detected') {
-                pushThought('watching-neck', 'Instrument neck and fretting hand detected — tracking finger positions…');
+                pushThought('watching-neck', 'Instrument neck and fretting hand detected — tracking finger positions across the fretboard…');
+              } else if (insight.kind === 'scan-progress') {
+                setScanStats({
+                  time: insight.time,
+                  duration: insight.duration,
+                  frames: insight.frames,
+                  tabFrames: insight.tabFrames,
+                  handFrames: insight.handFrames,
+                });
+                if (insight.fraction >= 0.35 && insight.tabFrames > 0) {
+                  pushThought(
+                    'watching-mid',
+                    'Following scrolling tab bars and cross-checking fret digits across consecutive frames…',
+                  );
+                } else if (insight.fraction >= 0.45 && insight.tabFrames === 0) {
+                  pushThought(
+                    'watching-mid-hand',
+                    'Scanning video timeline for neck close-ups and fret positions…',
+                  );
+                }
+                if (insight.fraction >= 0.72 && insight.tabFrames > 0) {
+                  pushThought(
+                    'watching-consensus',
+                    'Building consensus readings for each highlighted bar to filter out compression artifacts…',
+                  );
+                }
+                if (insight.fraction >= 0.9) {
+                  pushThought(
+                    'watching-wrap',
+                    insight.tabFrames > 0
+                      ? 'Finishing visual scan — preparing to compare on-screen tablature against detected audio notes…'
+                      : 'Finishing visual scan — preparing to apply tracked hand positions to the arrangement…',
+                  );
+                }
               }
             },
           });
@@ -218,6 +261,7 @@ const TranscribePage = () => {
       videoJobRef.current = false;
       videoAbortRef.current = null;
       setProgress(null);
+      setScanStats(null);
       setCancelling(false);
     }
   };
@@ -375,12 +419,17 @@ const TranscribePage = () => {
 
               {thoughts.length > 0 && (
                 <div
-                  className="mx-auto max-w-2xl rounded-xl border border-border/70 bg-card/80 px-4 py-3.5 shadow-sm"
+                  className="mx-auto max-w-2xl rounded-xl border border-border/70 bg-card/80 px-4 py-3.5 shadow-sm space-y-3"
                   data-testid="analysis-reasoning"
                 >
-                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     <Sparkles className="h-3.5 w-3.5 text-gh-yellow animate-pulse" aria-hidden />
                     <span>TaBello reasoning</span>
+                    {progress && (
+                      <span className="ml-auto font-mono text-[11px] tabular-nums text-foreground/80">
+                        {stages[currentStage]?.label} · {Math.round(progress.fraction * 100)}%
+                      </span>
+                    )}
                   </div>
                   <ul className="space-y-2 text-xs leading-relaxed">
                     {thoughts.map((step) => (
@@ -400,6 +449,34 @@ const TranscribePage = () => {
                       </li>
                     ))}
                   </ul>
+                  {progress && progress.stage !== 'starting' && progress.stage !== 'saving' && (
+                    <div className="pt-1 border-t border-border/50 space-y-1.5" data-testid="analysis-subprogress">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className="h-full rounded-full bg-gh-yellow transition-[width] duration-200 ease-out"
+                          style={{ width: `${Math.max(2, Math.round(progress.fraction * 100))}%` }}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+                        {progress.stage === 'watching' && scanStats ? (
+                          <>
+                            <span>
+                              Video {formatDuration(scanStats.time)} / {formatDuration(scanStats.duration)} · {scanStats.frames} frames
+                            </span>
+                            <span>
+                              {scanStats.tabFrames > 0 ? `${scanStats.tabFrames} tab frames` : 'Checking for tab'}
+                              {scanStats.handFrames > 0 ? ` · ${scanStats.handFrames} hand sightings` : ''}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span>{stages[currentStage]?.label}…</span>
+                            <span>{Math.round(progress.fraction * 100)}%</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

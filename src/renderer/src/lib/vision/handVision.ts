@@ -158,7 +158,8 @@ function fingertipFrets(
 
 export type VideoInsight =
   | { kind: 'tab-detected' }
-  | { kind: 'neck-detected' };
+  | { kind: 'neck-detected' }
+  | { kind: 'scan-progress'; fraction: number; time: number; duration: number; frames: number; tabFrames: number; handFrames: number };
 
 export interface WatchOptions {
   onProgress?: (fraction: number) => void;
@@ -260,6 +261,7 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
 
     let lastTabCrop: { top: number; height: number } | null = null;
     let neckAnnounced = false;
+    let tabFrames = 0;
     try {
       await everyStep(video, async (time) => {
         try {
@@ -273,6 +275,7 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
             if (frame) {
               if (!tabSeen) onInsight?.({ kind: 'tab-detected' });
               tabSeen = true;
+              tabFrames++;
               // Crop out the tab strip when searching for the guitar neck so the tab's crisp
               // horizontal lines do not hide the strings of the real instrument.
               const scaleY = height / tabHeight;
@@ -308,7 +311,17 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
           // One frame that cannot be read is skipped: the others still tell where the hand is.
           console.warn('A video frame could not be watched', error);
         }
-        onProgress?.(Math.min(1, (time + STEP) / video.duration));
+        const fraction = Math.min(1, (time + STEP) / video.duration);
+        onProgress?.(fraction);
+        onInsight?.({
+          kind: 'scan-progress',
+          fraction,
+          time,
+          duration: video.duration,
+          frames,
+          tabFrames,
+          handFrames: observations.length,
+        });
       }, signal);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;

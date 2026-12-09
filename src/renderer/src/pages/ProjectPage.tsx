@@ -341,10 +341,12 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   const hasVideoTab = hand.state === 'done' && !!hand.vision.tab;
   const autoUpgradedRef = useRef(false);
 
-  // The tab checked against the video: are the notes played while the hand is in sight under it?
+  // The tab checked against the video: only meaningful when notes were placed from the audio
+  // (when an on-screen tab was prioritized, strings and frets are already locked to the video's tab).
+  const usingVideoTab = hasVideoTab && notes.some((n) => n.string !== undefined);
   const agreement = useMemo(
-    () => (hand.state === 'done' && hand.vision.windows.length > 0 ? handAgreement(arrangement, part.notes, hand.vision.windows, capo) : null),
-    [hand, arrangement, part, capo],
+    () => (!usingVideoTab && hand.state === 'done' && hand.vision.windows.length > 0 ? handAgreement(arrangement, part.notes, hand.vision.windows, capo) : null),
+    [usingVideoTab, hand, arrangement, part, capo],
   );
   const tex = useMemo(
     () => toAlphaTex(arrangement, { title, bpm, key: shownKey, instrument, tuning: tuning.strings, capo, chords: settings.chords, staffMode }),
@@ -1170,7 +1172,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
               Watching the video · {Math.round(hand.progress * 100)}%
             </span>
           )}
-          {hand.state === 'done' && hand.vision.windows.length > 0 && (
+          {!usingVideoTab && hand.state === 'done' && hand.vision.windows.length > 0 && (
             <Option
               pressed={settings.videoHand}
               onPressedChange={(videoHand) => updateSettings({ ...settings, videoHand })}

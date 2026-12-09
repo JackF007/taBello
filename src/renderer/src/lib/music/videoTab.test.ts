@@ -82,6 +82,105 @@ describe('notesFromVideoTab', () => {
   it('refuses a tab for another number of strings', () => {
     expect(notesFromVideoTab(tab, heard, INSTRUMENTS.bass.tunings[0].strings)).toBeNull();
   });
+
+  it('refines tempo from audio downbeats and ignores ±0.5s video frame jitter', () => {
+    // 8 bars of a steady 60 BPM song (4.00 s per bar), with raw 2 fps video timestamps alternating
+    // between 4.0 s and 4.5 s and a clipped 1.5 s first bar plus a clipped 2.5 s last bar.
+    const rawStarts = [2.5, 4.0, 8.5, 12.5, 16.5, 21.0, 25.0, 29.0, 31.5];
+    const jitteredTab: VideoTab = {
+      version: 1,
+      strings: 6,
+      bars: rawStarts.slice(0, -1).map((start, i) => ({
+        start,
+        end: rawStarts[i + 1],
+        columns: [
+          { at: 0.09, notes: [{ line: 5, fret: 3, tied: false }] },
+          { at: 0.55, notes: [{ line: 3, fret: 2, tied: false }] },
+        ],
+      })),
+    };
+    // Audio plays steadily at exact 60.0 BPM (downbeats at 4.10, 8.10, 12.10, …, 28.10).
+    const steadyHeard: NoteEvent[] = [];
+    for (let i = 1; i < rawStarts.length - 1; i++) {
+      const db = 0.1 + i * 4.0;
+      steadyHeard.push(heardNote(db, 43), heardNote(db + 2.0, 52));
+    }
+    const result = notesFromVideoTab(jitteredTab, steadyHeard, STANDARD)!;
+    // Exact 60 BPM (4.00 s per bar, 1.00 s per beat), not skewed by 2 fps rounding or clipped ends.
+    expect(result.barSeconds).toBeCloseTo(4.0, 2);
+    expect(result.clicks.period).toBeCloseTo(1.0, 2);
+    const barDurs = result.clicks.accents.slice(1).map((t, i) => t - result.clicks.accents[i]);
+    for (const d of barDurs) expect(d).toBeCloseTo(4.0, 2);
+  });
+
+  it('keeps an interior 2/4 bar at 2 beats even when 2 fps sampling clips it to 1.5 s', () => {
+    // 6 bars at 60 BPM (4 s per 4/4 bar), with bar 3 being a 2/4 bar (2.0 s) sampled as 1.5 s.
+    const boundaries = [0, 4.0, 8.0, 12.0, 13.5, 18.0, 22.0];
+    const mixedTab: VideoTab = {
+      version: 1,
+      strings: 6,
+      bars: boundaries.slice(0, -1).map((start, i) => ({
+        start,
+        end: boundaries[i + 1],
+        columns: [{ at: i === 3 ? 0.25 : 0.09, notes: [{ line: 5, fret: 1, tied: false }] }],
+      })),
+    };
+    const downbeatTimes = [0.2, 4.2, 8.2, null, 14.2, 18.2];
+    const mixedHeard = downbeatTimes.filter((t): t is number => t !== null).map((t) => heardNote(t, 41));
+    const result = notesFromVideoTab(mixedTab, mixedHeard, STANDARD)!;
+    expect(result.barSeconds).toBeCloseTo(4.0, 2);
+    // Bar 3 (index 3) lasts exactly 2.0 s (2 beats), not 1.0 s (1 beat).
+    expect(result.clicks.accents[4] - result.clicks.accents[3]).toBeCloseTo(2.0, 2);
+  });
+
+  it('aligns non-linearly spaced engraved bars and lets slow whole notes ring a full bar', () => {
+    // Slow 58 BPM bar (~4.14 s): half+8th hold compressed visually to 0.09..0.47, followed by
+    // six 16th notes spaced evenly across 0.47..0.91, plus a whole-note bar after it.
+    const barLen = 240 / 58;
+    const sixteenth = barLen / 16;
+    const b0 = 4.0;
+    const slowTab: VideoTab = {
+      version: 1,
+      strings: 6,
+      bars: [
+        {
+          start: b0,
+          end: b0 + barLen,
+          columns: [
+            { at: 0.09, notes: [{ line: 0, fret: 1, tied: false }, { line: 3, fret: 0, tied: false }] },
+            { at: 0.47, notes: [{ line: 0, fret: 1, tied: false }] },
+            { at: 0.56, notes: [{ line: 1, fret: 1, tied: false }, { line: 0, fret: 1, tied: false }] },
+            { at: 0.64, notes: [{ line: 0, fret: 1, tied: false }, { line: 3, fret: 0, tied: false }] },
+            { at: 0.73, notes: [{ line: 0, fret: 1, tied: false }, { line: 3, fret: 0, tied: false }] },
+            { at: 0.82, notes: [{ line: 0, fret: 1, tied: false }, { line: 3, fret: 0, tied: false }] },
+            { at: 0.91, notes: [{ line: 2, fret: 2, tied: false }] },
+          ],
+        },
+        {
+          start: b0 + barLen,
+          end: b0 + 2 * barLen,
+          columns: [{ at: 0.09, notes: [{ line: 5, fret: 3, tied: false }] }],
+        },
+      ],
+    };
+    const slowHeard = [
+      heardNote(b0, 50),
+      heardNote(b0, 65),
+      heardNote(b0 + 10 * sixteenth, 65),
+      heardNote(b0 + 11 * sixteenth, 60),
+      heardNote(b0 + 11 * sixteenth, 65),
+      heardNote(b0 + 14 * sixteenth, 50),
+      heardNote(b0 + 15 * sixteenth, 57),
+      heardNote(b0 + barLen, 43),
+    ];
+    const result = notesFromVideoTab(slowTab, slowHeard, STANDARD)!;
+    // Column 1 (F4 at visual 0.47) lands at slot 10, not mis-placed early around slot 7.
+    const highE = result.notes.filter((n) => n.string === 5).map((n) => Math.round((n.start - b0) / sixteenth));
+    expect(highE).toEqual([0, 10, 11, 12, 13, 14]);
+    // Whole note in bar 2 rings for the full 4.14 s bar instead of cutting off at 3.0 s.
+    const whole = result.notes.find((n) => n.string === 0)!;
+    expect(whole.duration).toBeCloseTo(barLen, 1);
+  });
 });
 
 describe('tabTuning', () => {
