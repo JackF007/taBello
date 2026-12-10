@@ -113,6 +113,27 @@ describe('notesFromVideoTab', () => {
     for (const d of barDurs) expect(d).toBeCloseTo(4.0, 2);
   });
 
+  it('counts four beats in bars seen four and a half then three and a half beats long', () => {
+    // 80 BPM (3 s a bar); each bar lights up 0.05 s or 0.45 s after its downbeat, so the bars look
+    // 4.5 and 3.5 beats long in turn. The open A is played on every beat: only one of them is the
+    // downbeat, and no bar moves the others by a beat.
+    const downbeat = (i: number) => 1 + 3 * i;
+    const seenAt = (i: number) => downbeat(i) + (i % 2 === 0 ? 0.05 : 0.45);
+    const bars = Array.from({ length: 12 }, (_, i) => ({
+      start: seenAt(i),
+      end: seenAt(i + 1),
+      columns: [
+        { at: 0.1, notes: [{ line: 4, fret: 0, tied: false }] },
+        { at: 0.6, notes: [{ line: 2, fret: 2, tied: false }] },
+      ],
+    }));
+    const everyBeat = Array.from({ length: 12 * 4 }, (_, b) => heardNote(1 + 0.75 * b, 45));
+    const { clicks, barSeconds } = notesFromVideoTab({ version: 1, strings: 6, bars }, everyBeat, STANDARD)!;
+    expect(barSeconds).toBeCloseTo(3, 2);
+    expect(clicks.accents).toHaveLength(12);
+    clicks.accents.forEach((t, i) => expect(t).toBeCloseTo(downbeat(i), 2));
+  });
+
   it('keeps an interior 2/4 bar at 2 beats even when 2 fps sampling clips it to 1.5 s', () => {
     // 6 bars at 60 BPM (4 s per 4/4 bar), with bar 3 being a 2/4 bar (2.0 s) sampled as 1.5 s.
     const boundaries = [0, 4.0, 8.0, 12.0, 13.5, 18.0, 22.0];

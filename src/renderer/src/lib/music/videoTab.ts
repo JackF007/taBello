@@ -23,6 +23,135 @@ const DOWNBEAT_AT = 0.2;
 /** A note rings on at most this long when nothing follows it on its string. */
 const MAX_RING = 3;
 
+/** How far (seconds, one standard deviation) the moment a bar is seen lit may be from where it should. */
+const SEEN_SD = 0.25;
+/** What a bar that is not `beatsPerBar` beats long costs, against bars seen off where they should be. */
+const ODD_BAR_COST = 2.5;
+/** What it costs to leave a bar's downbeat unheard when its first notes are there to be heard. */
+const UNHEARD_COST = 6;
+/** How far (seconds) either way of the usual delay a bar may light up from its downbeat heard: frames come every half second. */
+const SEEN_SPREAD = 0.3;
+
+/** A time a bar's downbeat may have been heard at (null: not heard), and what choosing it costs. */
+interface Downbeat {
+  t: number | null;
+  cost: number;
+}
+
+/**
+ * The first beat of each bar of a chain (the first bar at 0) and the time its downbeat was heard,
+ * from where the bars were seen (`seenAt`, in seconds, at the usual delay to what is heard; each
+ * bar's beat in `beatLen` seconds) and the notes that may be their downbeats (`heard`, each bar's
+ * own). Each bar is `beatsPerBar` beats long unless that leaves the bars after it clearly off; a
+ * downbeat heard is as far from the one heard before it as the beats between them; and a bar's
+ * downbeat is heard where its first notes are, when they are there. A bar not heard is placed by
+ * where it was seen, from the last downbeat heard (before any, from the first bar, itself perhaps
+ * seen early or late, which moves all the others: each such shift is tried).
+ */
+function countBeats(seenAt: number[], beatLen: number[], beatsPerBar: number, heard: Downbeat[][]): { beats: number[]; downbeats: (number | null)[] } {
+  const seen = [0];
+  for (let k = 1; k < seenAt.length; k++) seen.push(seen[k - 1] + (seenAt[k] - seenAt[k - 1]) / beatLen[k - 1]);
+  let best: { cost: number; beats: number[]; downbeats: (number | null)[] } | null = null;
+  for (let shift = -0.6; shift <= 0.6 + 1e-9; shift += 0.1) {
+    // A state is a count for the bar and one of its downbeats.
+    const states = seen.map((s, k) => {
+      const counts: number[] = [];
+      if (k === 0) counts.push(0);
+      else for (let p = Math.max(1, Math.round(s + shift) - 3); p <= Math.round(s + shift) + 3; p++) counts.push(p);
+      return counts.flatMap((p) =>
+        heard[k].map((d) => ({
+          p,
+          t: d.t,
+          own: d.cost,
+          total: Infinity,
+          from: -1,
+          // The last downbeat heard up to this bar, on the best way to it.
+          anchor: null as { p: number; t: number } | null,
+        })),
+      );
+    });
+    // How far a bar not heard is from where it was seen.
+    const unseen = (k: number, p: number, anchor: { p: number; t: number } | null) =>
+      (((anchor ? p - anchor.p - (seenAt[k] - anchor.t) / beatLen[k] : p - seen[k] - shift) * beatLen[k]) / SEEN_SD) ** 2;
+    states[0].forEach((st) => {
+      st.total = st.own + (st.t === null ? unseen(0, st.p, null) : 0);
+      st.anchor = st.t === null ? null : { p: st.p, t: st.t };
+    });
+    for (let k = 1; k < seen.length; k++) {
+      for (const st of states[k]) {
+        states[k - 1].forEach((prev, i) => {
+          const length = st.p - prev.p;
+          if (length < 1 || length > 2 * beatsPerBar || !Number.isFinite(prev.total)) return;
+          let cost = prev.total + st.own + (length === beatsPerBar ? 0 : ODD_BAR_COST);
+          const anchor = prev.anchor && st.p - prev.anchor.p <= 3 * beatsPerBar ? prev.anchor : null;
+          if (st.t === null) cost += unseen(k, st.p, anchor);
+          else if (anchor) {
+            const expected = (st.p - anchor.p) * beatLen[k - 1];
+            cost += ((st.t - anchor.t - expected) / (0.05 + 0.04 * expected)) ** 2;
+          }
+          if (cost < st.total) {
+            st.total = cost;
+            st.from = i;
+            st.anchor = st.t === null ? prev.anchor : { p: st.p, t: st.t };
+          }
+        });
+      }
+    }
+    const last = states[seen.length - 1];
+    let j = last.reduce((b, st, idx) => (st.total < last[b].total ? idx : b), 0);
+    if (!Number.isFinite(last[j].total) || (best && best.cost <= last[j].total)) continue;
+    const beats: number[] = new Array(seen.length);
+    const downbeats: (number | null)[] = new Array(seen.length);
+    const cost = last[j].total;
+    for (let k = seen.length - 1; k >= 0; k--) {
+      beats[k] = states[k][j].p;
+      downbeats[k] = states[k][j].t;
+      j = states[k][j].from;
+    }
+    best = { cost, beats, downbeats };
+  }
+  return best ?? { beats: seen.map((_, k) => k * beatsPerBar), downbeats: seen.map(() => null) };
+}
+
+/**
+ * A line through points (beat position `p`, time `t`) that ignores the stray ones: the median of
+ * the slopes between them, then a least-squares fit of those within `tolerance` seconds of it.
+ */
+function robustLine(points: { p: number; t: number }[], tolerance: number, minPoints = 3): { intercept: number; slope: number } | null {
+  if (points.length < minPoints) return null;
+  const pairSlopes: number[] = [];
+  for (let a = 0; a < points.length; a++) {
+    for (let b = a + 1; b < points.length; b++) {
+      if (points[b].p !== points[a].p) pairSlopes.push((points[b].t - points[a].t) / (points[b].p - points[a].p));
+    }
+  }
+  if (pairSlopes.length === 0) return null;
+  pairSlopes.sort((x, y) => x - y);
+  const slope0 = pairSlopes[pairSlopes.length >> 1];
+  const intercepts = points.map((pt) => pt.t - slope0 * pt.p).sort((x, y) => x - y);
+  const intercept0 = intercepts[intercepts.length >> 1];
+  const kept = points.filter((pt) => Math.abs(pt.t - (intercept0 + slope0 * pt.p)) <= tolerance);
+  if (kept.length < minPoints) return null;
+  const mp = kept.reduce((s, x) => s + x.p, 0) / kept.length;
+  const mt = kept.reduce((s, x) => s + x.t, 0) / kept.length;
+  const den = kept.reduce((s, x) => s + (x.p - mp) ** 2, 0);
+  if (den <= 0) return null;
+  const slope = kept.reduce((s, x) => s + (x.p - mp) * (x.t - mt), 0) / den;
+  return { slope, intercept: mt - slope * mp };
+}
+
+/** The middle of the stretch `2 * width` long that holds the most of `values`, or null when there are none. */
+function mostCommon(values: number[], width: number): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  let best = { count: 0, at: sorted[0] };
+  for (let lo = 0, hi = 0; lo < sorted.length; lo++) {
+    while (hi < sorted.length && sorted[hi] - sorted[lo] <= 2 * width) hi++;
+    if (hi - lo > best.count) best = { count: hi - lo, at: (sorted[lo] + sorted[hi - 1]) / 2 };
+  }
+  return best.at;
+}
+
 /**
  * The notes of `tab` for an instrument tuned to `tuning` (low string first), timed by the notes
  * heard in the recording. Null when the tab is for another number of strings.
@@ -43,8 +172,6 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     return out;
   };
 
-  const closestTo = (list: NoteEvent[], time: number) =>
-    list.reduce<NoteEvent | null>((best, n) => (!best || Math.abs(n.start - time) < Math.abs(best.start - time) ? n : best), null);
   const pitchesOf = (column: VideoTabBar['columns'][number]) =>
     column.notes.filter((n) => n.fret !== null).map((n) => tuning[tuning.length - 1 - n.line] + n.fret!);
   const playedColumns = (bar: VideoTabBar) => bar.columns.filter((c) => c.notes.some((n) => n.fret !== null));
@@ -65,150 +192,166 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
   const coarseBarSeconds = best[1] > best[0] ? (tab.bars[best[1]].start - tab.bars[best[0]].start) / (best[1] - best[0]) : median;
   const coarseBeat = coarseBarSeconds / beatsPerBar;
 
-  // How many beats each bar holds. A clipped first or last bar (when the video starts or ends
-  // mid-bar) keeps the full bar length so it never invents a 2x–4x tempo jump; interior short bars
-  // (e.g. a 2/4 bar inside 4/4 sampled at 2 fps) snap to at least 2 beats when long enough.
-  const beatsIn = tab.bars.map((b, i) => {
-    const dur = b.end - b.start;
-    if (tab.bars.length > 1 && i === 0 && follows(0) && dur < 0.75 * coarseBarSeconds) return beatsPerBar;
-    if (tab.bars.length > 1 && i === tab.bars.length - 1 && !follows(i) && dur < 0.85 * coarseBarSeconds) return beatsPerBar;
-    const minBeats = beatsPerBar >= 4 && dur >= 0.25 * coarseBarSeconds ? 2 : 1;
-    return Math.min(2 * beatsPerBar, Math.max(minBeats, Math.round(dur / coarseBeat)));
+  // Bars that follow one another make a chain; each bar's position is its first beat, counted from
+  // the first bar of its chain.
+  const chain: number[] = [];
+  tab.bars.forEach((_, i) => chain.push(i > 0 && follows(i - 1) ? chain[i - 1] : i));
+  const chains = [...new Set(chain)].map((id) => tab.bars.flatMap((_, i) => (chain[i] === id ? [i] : [])));
+  // The beat around each bar, from the bars near it following one another at the usual length,
+  // `beatsPerBar` beats each: the median of the time per bar between any two of their starts (a
+  // bar seen late looks long and the next one short; two bars or more together are right).
+  const localBeat = tab.bars.map((_, i) => {
+    const last = Math.min(tab.bars.length - 1, i + 8);
+    const perBar: number[] = [];
+    for (let j = Math.max(0, i - 8); j <= last; ) {
+      // A run of usual bars: their starts and the last one's end.
+      const points: { at: number; k: number }[] = [];
+      let k = j;
+      while (k <= last && usual(tab.bars[k])) {
+        points.push({ at: tab.bars[k].start, k });
+        if (k === last || !follows(k)) break;
+        k++;
+      }
+      if (points.length > 0) {
+        const end = points[points.length - 1].k;
+        points.push({ at: tab.bars[end].end, k: end + 1 });
+      }
+      for (let x = 0; x < points.length; x++) {
+        for (let y = x + 1; y < points.length; y++) perBar.push((points[y].at - points[x].at) / (points[y].k - points[x].k));
+      }
+      j = Math.max(k, j) + 1;
+    }
+    perBar.sort((x, y) => x - y);
+    return perBar.length >= 3 ? perBar[perBar.length >> 1] / beatsPerBar : coarseBeat;
   });
+  // A first bar cut by the start of the video: only its end is known, so it counts as a full bar.
+  const clippedFirst = tab.bars.length > 1 && follows(0) && tab.bars[0].end - tab.bars[0].start < 0.75 * coarseBarSeconds;
 
-  // Where each bar starts in the audio. The highlight switches to a bar on its downbeat (near
-  // `bar.start`, not shifted by the visual left margin `first.at`), so search around `bar.start`.
-  // On a rolled/arpeggiated downbeat chord, step back to the earliest matching chord tone in the roll.
-  const downbeatWindow = Math.min(0.5, Math.max(0.35, 0.45 * coarseBeat));
-  const downbeats = tab.bars.map((bar) => {
-    const [first] = playedColumns(bar);
+  const matches = (pitches: number[], n: NoteEvent) => pitches.some((p) => n.pitch === p || Math.abs(n.pitch - p) === 12);
+  // The first notes of a bar, when it starts with them (not with a rest).
+  const firstPitches = (i: number) => {
+    const [first] = playedColumns(tab.bars[i]);
     if (!first || first.at > DOWNBEAT_AT) return null;
-    const pitches = pitchesOf(first);
-    const candidates = near(bar.start - downbeatWindow, bar.start + downbeatWindow).filter((n) =>
-      pitches.some((p) => n.pitch === p || Math.abs(n.pitch - p) === 12),
-    );
-    const hit = closestTo(candidates, bar.start);
-    if (!hit) return null;
-    let start = hit.start;
-    if (pitches.length > 1) {
-      let moved = true;
-      while (moved) {
-        moved = false;
-        const earlier = candidates.find((n) => n.start < start - 0.005 && start - n.start <= 0.16 && n.pitch !== hit.pitch);
-        if (earlier) {
+    // A note tied over from the bar before is not played again.
+    const pitches = pitchesOf({ ...first, notes: first.notes.filter((n) => !n.tied) });
+    return pitches.length > 0 ? pitches : null;
+  };
+  // A bar lights up a little after (or before) its downbeat is heard, by about the same amount each
+  // time, give or take the time between two frames: the delay most notes that may be downbeats are
+  // at, from the bars seen.
+  const offsets: number[] = [];
+  tab.bars.forEach((bar, i) => {
+    const pitches = firstPitches(i);
+    if (!pitches || (i === 0 && clippedFirst)) return;
+    for (const n of near(bar.start - 0.9, bar.start + 0.5)) if (matches(pitches, n)) offsets.push(n.start - bar.start);
+  });
+  const delay = mostCommon(offsets, 0.3) ?? 0;
+  // The times a bar's downbeat may have been heard at: its first notes near where it was seen (on
+  // a rolled chord, the earliest of them), or none.
+  const downbeatsOf = (i: number): Downbeat[] => {
+    const pitches = firstPitches(i);
+    if (!pitches) return [{ t: null, cost: 0 }];
+    const at = tab.bars[i].start + delay;
+    const candidates = near(at - 0.8, at + 0.8).filter((n) => matches(pitches, n));
+    const times: number[] = [];
+    for (const hit of candidates) {
+      let start = hit.start;
+      if (pitches.length > 1) {
+        for (let earlier = candidates.find((n) => n.start < start - 0.005 && start - n.start <= 0.16 && n.pitch !== hit.pitch); earlier; ) {
           start = earlier.start;
-          moved = true;
+          earlier = candidates.find((n) => n.start < start - 0.005 && start - n.start <= 0.16 && n.pitch !== hit.pitch);
         }
       }
+      if (!times.some((t) => Math.abs(t - start) < 0.03)) times.push(start);
     }
-    return start;
-  });
-
-  // Contiguous chains of bars and each bar's beat offset from the start of its chain.
-  const chain: number[] = [];
-  const buildPositions = () => {
-    const pos: number[] = [];
-    tab.bars.forEach((_, i) => {
-      const linked = i > 0 && follows(i - 1);
-      if (chain.length <= i) chain.push(linked ? chain[i - 1] : i);
-      pos.push(linked ? pos[i - 1] + beatsIn[i - 1] : 0);
-    });
-    return pos;
+    return [
+      { t: null, cost: UNHEARD_COST },
+      ...times.map((t) => {
+        const off = Math.max(0, Math.abs(t - at) - SEEN_SPREAD);
+        return { t, cost: (off / 0.2) ** 2 };
+      }),
+    ];
   };
-  let position = buildPositions();
 
-  // Verify interior short/unusual bars against surrounding audio-confirmed downbeats so a 2/4 bar
-  // sampled at 1.5 s never loses a beat (or steals one from its neighbours).
-  for (let i = 1; i < tab.bars.length - 1; i++) {
-    if (beatsIn[i] === beatsPerBar) continue;
-    let prev = i - 1;
-    while (prev >= 0 && chain[prev] === chain[i] && downbeats[prev] === null) prev--;
-    let next = i + 1;
-    while (next < tab.bars.length && chain[next] === chain[i] && downbeats[next] === null) next++;
-    if (prev < 0 || next >= tab.bars.length || chain[prev] !== chain[i] || chain[next] !== chain[i]) continue;
-    // Only adjust when bar `i` is the sole unusual bar in (prev, next).
-    let otherUnusual = false;
-    let otherBeats = 0;
-    for (let k = prev; k < next; k++) {
-      if (k === i) continue;
-      if (beatsIn[k] !== beatsPerBar) otherUnusual = true;
-      otherBeats += beatsIn[k];
-    }
-    if (otherUnusual) continue;
-    const totalBeats = Math.round((downbeats[next]! - downbeats[prev]!) / coarseBeat);
-    const inferred = totalBeats - otherBeats;
-    if (inferred >= 1 && inferred <= 2 * beatsPerBar && inferred !== beatsIn[i]) {
-      beatsIn[i] = inferred;
-      position = buildPositions();
-    }
+  // How many beats each bar holds, and when its downbeat was heard. A bar is seen when the first
+  // frame after its downbeat shows it lit (a frame every half second), so a start is known to about
+  // a quarter of a second and a length, the difference of two starts, only to half a second: 4.5
+  // beats then 3.3 are two bars of 4, one seen late. Rounding each length on its own would make
+  // them 5 + 3 and put every later bar a beat off. So the beats are counted over the whole chain at
+  // once, against where each bar was seen: every bar `beatsPerBar` beats long unless the starts
+  // seen, together, ask for another length (a 2/4 bar moves every later bar two beats). And with
+  // what was heard: a figure repeated every beat offers a bar's first notes a beat early or late as
+  // well, but only the right ones are as far from the downbeats around them as the beats between.
+  const position = new Array<number>(tab.bars.length).fill(0);
+  const downbeats = new Array<number | null>(tab.bars.length).fill(null);
+  for (const members of chains) {
+    const from = members[0] === 0 && clippedFirst ? 1 : 0;
+    const counted = members.slice(from);
+    if (counted.length === 0) continue;
+    const result = countBeats(
+      counted.map((i) => tab.bars[i].start + delay),
+      counted.map((i) => localBeat[i]),
+      beatsPerBar,
+      counted.map((i) => downbeatsOf(i)),
+    );
+    counted.forEach((i, k) => {
+      position[i] = result.beats[k] + from * beatsPerBar;
+      downbeats[i] = result.downbeats[k];
+    });
   }
 
-  // Refine beat length from audio-confirmed downbeats (linear fit across the longest chain with
-  // enough confirmed downbeats), eliminating the ±0.5 s frame-step error in video bar boundaries.
-  const fitChain = (chainId: number, beatEst: number) => {
-    const pts: { p: number; t: number }[] = [];
-    for (let i = 0; i < tab.bars.length; i++) {
-      if (chain[i] === chainId && downbeats[i] !== null) pts.push({ p: position[i], t: downbeats[i]! });
-    }
-    if (pts.length < 3 || pts[pts.length - 1].p - pts[0].p < 2 * beatsPerBar) return null;
-    const offsets = pts.map((pt) => pt.t - pt.p * beatEst).sort((a, b) => a - b);
-    const medOffset = offsets[offsets.length >> 1];
-    const ols = (list: { p: number; t: number }[]) => {
-      const n = list.length;
-      const mp = list.reduce((s, x) => s + x.p, 0) / n;
-      const mt = list.reduce((s, x) => s + x.t, 0) / n;
-      const num = list.reduce((s, x) => s + (x.p - mp) * (x.t - mt), 0);
-      const den = list.reduce((s, x) => s + (x.p - mp) ** 2, 0);
-      if (den <= 0) return null;
-      const slope = num / den;
-      return { slope, intercept: mt - slope * mp };
+  // Where each bar starts in the recording: on a line through the downbeats heard around it (the
+  // tempo may drift over a song), and on its own downbeat when that is heard on the line (a little
+  // push or pull of the player). With none heard around it, where it was seen.
+  const starts = new Array<number>(tab.bars.length).fill(0);
+  const slopes: { slope: number; weight: number }[] = [];
+  for (const members of chains) {
+    const counted = members.filter((i) => !(i === 0 && clippedFirst));
+    const seenLine = robustLine(
+      counted.map((i) => ({ p: position[i], t: tab.bars[i].start + delay })),
+      0.45,
+      2,
+    ) ?? {
+      intercept: tab.bars[members[0]].start + delay - position[members[0]] * coarseBeat,
+      slope: coarseBeat,
     };
-    const coarseTol = Math.max(0.35, 0.5 * beatEst);
-    let inliers = pts.filter((pt) => Math.abs(pt.t - (medOffset + pt.p * beatEst)) <= coarseTol);
-    if (inliers.length < 3) return null;
-    let line = ols(inliers);
-    if (!line) return null;
-    // Second pass excluding single-bar downbeat outliers (> 0.20 s off the line).
-    const tight = pts.filter((pt) => Math.abs(pt.t - (line!.intercept + line!.slope * pt.p)) <= 0.2);
-    if (tight.length >= 3 && tight[tight.length - 1].p - tight[0].p >= 2 * beatsPerBar) {
-      const refined = ols(tight);
-      if (refined) {
-        line = refined;
-        inliers = tight;
-      }
+    const beat = seenLine.slope;
+    const heardPoints = members.flatMap((i) => (downbeats[i] === null ? [] : [{ p: position[i], t: downbeats[i]!, i }]));
+    const chainLine = robustLine(heardPoints, 0.2);
+    if (chainLine && Math.abs(chainLine.slope / beat - 1) <= 0.12) slopes.push({ slope: chainLine.slope, weight: heardPoints.length });
+    for (const i of members) {
+      const nearest = heardPoints.filter((pt) => Math.abs(pt.i - i) <= 8);
+      const local = robustLine(nearest, 0.12);
+      const line =
+        local && Math.abs(local.slope / beat - 1) <= 0.15 ? local : chainLine && Math.abs(chainLine.slope / beat - 1) <= 0.12 ? chainLine : null;
+      // No line heard: the tempo seen, through the downbeats heard nearest.
+      const anchors = (nearest.length > 0 ? nearest : heardPoints).map((pt) => pt.t - beat * pt.p).sort((a, b) => a - b);
+      const intercept = anchors.length > 0 ? anchors[anchors.length >> 1] : seenLine.intercept;
+      const estimate = line ? line.intercept + line.slope * position[i] : intercept + beat * position[i];
+      const own = downbeats[i];
+      if (own === null || Math.abs(own - estimate) > Math.max(0.06, 0.12 * beat)) starts[i] = estimate;
+      else starts[i] = line ? (own + estimate) / 2 : own;
     }
-    if (Math.abs(line.slope / beatEst - 1) > 0.12) return null;
-    const residuals = inliers.map((pt) => Math.abs(pt.t - (line!.intercept + line!.slope * pt.p))).sort((a, b) => a - b);
-    const p75 = residuals[Math.floor(residuals.length * 0.75)];
-    const p90 = residuals[Math.floor(residuals.length * 0.9)];
-    const steady = p75 <= 0.12 && p90 <= 0.18;
-    return { ...line, inliers, steady, span: inliers[inliers.length - 1].p - inliers[0].p };
-  };
-
-  const uniqueChains = [...new Set(chain)];
-  const chainFits = new Map<number, ReturnType<typeof fitChain>>();
-  for (const cid of uniqueChains) chainFits.set(cid, fitChain(cid, coarseBeat));
-  const bestFit = [...chainFits.values()].filter((f): f is NonNullable<typeof f> => f !== null).sort((a, b) => b.span - a.span)[0] ?? null;
-  const beat = bestFit ? bestFit.slope : coarseBeat;
-  const barSeconds = beat * beatsPerBar;
-
-  // Bar starts: when a chain's audio downbeats lock to a steady tempo, follow that linear beat line
-  // directly (zero bar-to-bar tempo jitter); otherwise follow smoothed local downbeat estimates.
-  const anchors = tab.bars.map((b, i) => downbeats[i] ?? b.start);
-  const starts = tab.bars.map((_, i) => {
-    const fit = chainFits.get(chain[i]);
-    if (fit?.steady) return fit.intercept + fit.slope * position[i];
-    const estimates: number[] = [];
-    for (let j = Math.max(0, i - 4); j <= Math.min(tab.bars.length - 1, i + 4); j++) {
-      if (chain[j] === chain[i]) estimates.push(anchors[j] + (position[i] - position[j]) * beat);
-    }
-    estimates.sort((a, b) => a - b);
-    const estimate = estimates[estimates.length >> 1];
-    const heardStart = downbeats[i];
-    if (heardStart === null || Math.abs(heardStart - estimate) > 0.15) return estimate;
-    // With a long chain of bars, blend gently instead of hard-snapping single bars (avoids ±4% BPM wobble).
-    return fit ? estimate + (heardStart - estimate) * 0.35 : heardStart;
+  }
+  const beatsIn = tab.bars.map((b, i) => {
+    if (follows(i)) return position[i + 1] - position[i];
+    // The last bar of a chain: a bar cut by the end of the video counts as a full bar.
+    const dur = b.end - b.start;
+    if (tab.bars.length > 1 && i === tab.bars.length - 1 && dur < 0.85 * coarseBarSeconds) return beatsPerBar;
+    const minBeats = beatsPerBar >= 4 && dur >= 0.25 * coarseBarSeconds ? 2 : 1;
+    return Math.min(2 * beatsPerBar, Math.max(minBeats, Math.round(dur / localBeat[i])));
   });
+  slopes.sort((a, b) => a.slope - b.slope);
+  const totalWeight = slopes.reduce((s, x) => s + x.weight, 0);
+  let beat = coarseBeat;
+  for (let k = 0, acc = 0; k < slopes.length; k++) {
+    acc += slopes[k].weight;
+    if (acc >= totalWeight / 2) {
+      beat = slopes[k].slope;
+      break;
+    }
+  }
+  const barSeconds = beat * beatsPerBar;
   const ends = tab.bars.map((_, i) => (follows(i) ? starts[i + 1] : starts[i] + beatsIn[i] * beat));
 
   // Where a column sits in its bar, as a share of the bar's time: tabs leave room before the first
