@@ -54,7 +54,7 @@ test.beforeAll(async () => {
     args: ['.', `--user-data-dir=${path.join(dir, 'user-data')}`, ...(process.env.CI ? ['--no-sandbox'] : [])],
     // Not the 100 MB separation model at every run: the tests install it themselves when they need it.
     // Nor a look for updates on GitHub: the tests run offline.
-    env: { ...process.env, TABELLO_NO_MODEL_DOWNLOAD: '1', TABELLO_NO_UPDATE_CHECK: '1' },
+    env: { ...process.env, TABELLO_NO_MODEL_DOWNLOAD: '1', TABELLO_NO_UPDATE_CHECK: '1', TABELLO_NO_WIDGET: '1' },
   });
   page = await app.firstWindow();
 });

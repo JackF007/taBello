@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
-import { IpcChannels, type SeparationModelStatus, type TabelloApi, type TranscriptionProgress } from '../shared/ipc';
+import { IpcChannels, type ActivityStatus, type SeparationModelStatus, type TabelloApi, type TranscriptionProgress } from '../shared/ipc';
 
 // Only these typed wrappers cross the bridge: the renderer never gets ipcRenderer or any Node.js API.
 const api: TabelloApi = {
@@ -46,6 +46,16 @@ const api: TabelloApi = {
     ipcRenderer.on(IpcChannels.separationModelChanged, handler);
     return () => ipcRenderer.removeListener(IpcChannels.separationModelChanged, handler);
   },
+
+  setActivityStatus: (status) => ipcRenderer.invoke(IpcChannels.activityUpdate, status),
+  getActivityStatus: () => ipcRenderer.invoke(IpcChannels.activityGet),
+  onActivityStatus: (listener) => {
+    const handler = (_event: IpcRendererEvent, status: ActivityStatus) => listener(status);
+    ipcRenderer.on(IpcChannels.activityChanged, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.activityChanged, handler);
+  },
+  focusMainWindow: () => ipcRenderer.invoke(IpcChannels.activityFocusMain),
+  dismissWidget: () => ipcRenderer.invoke(IpcChannels.activityDismissWidget),
 };
 
 contextBridge.exposeInMainWorld('tabello', api);

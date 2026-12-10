@@ -365,7 +365,7 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
       const cj = matchedCluster[i];
       const cluster = cj >= 0 ? clusters[cj] : null;
       const rawStart = cluster ? cluster.time : timeOf(column.at);
-      const start = i === 0 && columns[0].at <= DOWNBEAT_AT ? clampDownbeat(rawStart) : rawStart;
+      const start = Math.max(0, i === 0 && columns[0].at <= DOWNBEAT_AT ? clampDownbeat(rawStart) : rawStart);
       const pitches = colPitches[i];
       const matchedNote = cluster
         ? (cluster.notes.find((n) => pitches.includes(n.pitch)) ??
@@ -380,8 +380,8 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     });
   });
   placed.sort((a, b) => a.start - b.start || a.string - b.string);
-  const first = starts[0];
-  const last = ends[ends.length - 1];
+  const first = Math.max(0, starts[0]);
+  const last = Math.max(first + 0.05, ends[ends.length - 1]);
 
   // Each note rings until the next one on its string (at least one full bar so slow whole notes are
   // never cut short into rests); a tied number only holds the note before.
@@ -392,7 +392,7 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     const before = ringing.get(p.string);
     if (before) before.duration = Math.max(0.05, Math.min(maxRing, p.start - before.start));
     if (p.tied && before && before.pitch === p.pitch) continue;
-    const note: NoteEvent = { start: Number(p.start.toFixed(3)), duration: 0, pitch: p.pitch, velocity: p.velocity, string: p.string };
+    const note: NoteEvent = { start: Math.max(0, Number(p.start.toFixed(3))), duration: 0, pitch: p.pitch, velocity: p.velocity, string: p.string };
     notes.push(note);
     ringing.set(p.string, note);
   }
@@ -408,15 +408,20 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
   const clicks: number[] = [];
   const accents: number[] = [];
   const addBars = (from: number, to: number) => {
-    const count = to - from >= 1.5 * barSeconds ? Math.round((to - from) / barSeconds) : 1;
-    const step = (to - from) / (count * beatsPerBar);
+    const safeFrom = Math.max(0, from);
+    const safeTo = Math.max(safeFrom + 0.05, to);
+    const count = safeTo - safeFrom >= 1.5 * barSeconds ? Math.round((safeTo - safeFrom) / barSeconds) : 1;
+    const step = (safeTo - safeFrom) / (count * beatsPerBar);
     for (let k = 0; k < count * beatsPerBar; k++) {
-      const time = Number((from + k * step).toFixed(3));
+      const time = Math.max(0, Number((safeFrom + k * step).toFixed(3)));
       clicks.push(time);
       if (k % beatsPerBar === 0) accents.push(time);
     }
   };
   tab.bars.forEach((_, i) => {
+    // If bar 0 was clipped deep before t = 0 and has no played notes before bar 1, skip emitting
+    // a compressed partial click bar before the real music begins.
+    if (i === 0 && tab.bars.length > 1 && starts[0] < -0.25 && !notes.some((n) => n.start < starts[1] - 0.05)) return;
     const next = i + 1 < tab.bars.length ? starts[i + 1] : null;
     if (next === null || follows(i) || next - ends[i] < 0.5 * barSeconds) {
       addBars(starts[i], next ?? ends[i]);
@@ -430,7 +435,7 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     start: first,
     end: last,
     barSeconds,
-    clicks: { clicks, accents, period: beat },
+    clicks: { clicks, accents, period: Math.max(0.16, Math.min(2.99, beat)) },
     count: notes.length,
   };
 }

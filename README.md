@@ -16,8 +16,12 @@ no upload.
 - 🎸 **Tab and notation** for guitar, bass and ukulele, with tempo, key, time signature, tuning, capo and
   chord names detected for you.
 - 🎛️ **Isolate an instrument from a band** recording before transcribing it.
-- ✋ **Watches the hand in videos**, so notes are written where they are actually played — and when a
-  lesson shows its tab on screen, **reads that tab**: strings and frets as written, timed by the sound.
+- ✋ **Watches videos smartly**: tracks the fretting hand on the neck so notes are written where they are
+  actually played — and when a lesson shows its tab on screen, **reads and prioritizes that tab**
+  automatically, synchronized to the real audio tempo and beats.
+- 🪟 **Runs in the background with a floating mini-widget**: switch to another app while TaBello analyzes
+  long videos and follow live progress from a compact corner widget.
+- 🛡️ **Filters out non-musical files**: speech, noise and silence are rejected automatically before transcription.
 - 🎧 **Practice**: play it back or along the original recording, see each note on the neck, loop a
   passage, slow it down, add a count-in, transpose with a capo.
 - ✏️ **Fix notes by taking them**: drag them on the staff or the tab, change their value, move them

@@ -77,6 +77,7 @@ const TranscribePage = () => {
   const videoJobRef = useRef(false);
   const videoAbortRef = useRef<AbortController | null>(null);
   const activeInstrumentRef = useRef<InstrumentId>('guitar');
+  const finishedCleanlyRef = useRef(false);
 
   const pushThought = (id: string, text: string) => {
     setThoughts((prev) => {
@@ -109,6 +110,19 @@ const TranscribePage = () => {
       }
     });
   }, []);
+  // Abort any in-flight video scan and clear widget state if the user navigates away mid-scan.
+  useEffect(() => {
+    return () => {
+      if (videoAbortRef.current) {
+        videoAbortRef.current.abort();
+        videoAbortRef.current = null;
+      }
+      if (!finishedCleanlyRef.current) {
+        void tabello?.setActivityStatus({ state: 'idle', title: '', stage: '', detail: '', percent: 0 });
+      }
+    };
+  }, []);
+
   // The menu music gives way while a song is being transcribed.
   useMenuMusic(progress === null);
 
@@ -121,6 +135,7 @@ const TranscribePage = () => {
   ) => {
     const isVideo = !!videoFile && isVideoFile(videoFile.name);
     videoJobRef.current = isVideo;
+    finishedCleanlyRef.current = false;
     activeInstrumentRef.current = part;
     setSource({ name, isolate: withIsolation, video: isVideo });
     setError(null);
@@ -218,11 +233,14 @@ const TranscribePage = () => {
                 'compare-tab',
                 `Comparing on-screen tab (${evaluation.reading.count} notes, ${vision.tab.bars.length} bars, ${evaluation.tuning.name}, ~${bpm} BPM) with audio (${matchPct}% pitch match) — video tab is more accurate, prioritizing it and syncing timing…`,
               );
-              await requireApi().applyProjectVideoTab(createdProjectId, {
+              const applied = await requireApi().applyProjectVideoTab(createdProjectId, {
                 notes: evaluation.reading.notes,
                 metronome: evaluation.reading.clicks,
                 tuningId: evaluation.tuning.id,
               });
+              if (!applied.ok) {
+                console.warn('Could not apply prioritized video tab', applied.error);
+              }
             } else if (evaluation) {
               const matchPct = Math.round(evaluation.audioMatchRatio * 100);
               pushThought(
@@ -252,6 +270,14 @@ const TranscribePage = () => {
       setProgress({ stage: 'saving', fraction: 1 });
       pushThought('saving', 'Finalizing score and opening project…');
       finishThoughts();
+      finishedCleanlyRef.current = true;
+      void tabello?.setActivityStatus({
+        state: 'done',
+        title: name,
+        stage: 'Ready to view',
+        detail: 'Transcription complete — click to open your tablature',
+        percent: 100,
+      });
       await queryClient.invalidateQueries({ queryKey: ['projects'] });
       navigate(`/project/${createdProjectId}`);
     } catch (e) {
@@ -263,6 +289,9 @@ const TranscribePage = () => {
       setProgress(null);
       setScanStats(null);
       setCancelling(false);
+      if (!finishedCleanlyRef.current) {
+        void tabello?.setActivityStatus({ state: 'idle', title: '', stage: '', detail: '', percent: 0 });
+      }
     }
   };
 
@@ -297,6 +326,32 @@ const TranscribePage = () => {
       : STAGES;
   const currentStage = stages.findIndex((s) => s.stage === progress?.stage);
   const percent = progress ? overallPercent(stages, progress) : 0;
+
+  // Keep the floating background mini-widget synchronized with live transcription & vision progress.
+  useEffect(() => {
+    if (!progress || !source || finishedCleanlyRef.current) return;
+    const activeThought = thoughts.at(-1)?.text ?? '';
+    const meta =
+      progress.stage === 'watching' && scanStats
+        ? [
+            `${formatDuration(scanStats.time)} / ${formatDuration(scanStats.duration)}`,
+            `${scanStats.frames}f`,
+            scanStats.tabFrames > 0 ? `${scanStats.tabFrames} tab` : '',
+            scanStats.handFrames > 0 ? `${scanStats.handFrames} hand` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : undefined;
+    void tabello?.setActivityStatus({
+      state: 'active',
+      title: source.name,
+      stage: stages[currentStage]?.label ?? 'Working',
+      detail: activeThought || `${stages[currentStage]?.label ?? 'Processing'}…`,
+      percent,
+      stagePercent: Math.round((progress.fraction ?? 0) * 100),
+      ...(meta ? { meta } : {}),
+    });
+  }, [progress, source, thoughts, scanStats, stages, currentStage, percent]);
 
   return (
     <div className="max-w-6xl mx-auto px-6 py-10">

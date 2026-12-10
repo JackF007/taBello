@@ -5,6 +5,7 @@ import { isExternalLink } from './links';
 import { log, logError, logFile, startLog } from './log';
 import { APP_HOST, APP_SCHEME, APP_URL, handleProtocols, registerSchemes } from './protocols';
 import { cancelTranscription } from './transcription/service';
+import { ActivityWidgetController } from './widget';
 
 const PRELOAD_PATH = path.join(import.meta.dirname, '../preload/index.cjs');
 const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL;
@@ -16,8 +17,16 @@ const DEV_SERVER_ORIGIN = DEV_SERVER_URL ? new URL(DEV_SERVER_URL).origin : null
 // fallback: a real GPU is still used when present. Safe here because the renderer loads TaBello's own
 // bundle over a custom scheme and never navigates to outside web content (see isTrustedUrl).
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+// Keep video tab & hand scanning running at full speed even when TaBello is minimized or covered by
+// another application.
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
 
 registerSchemes();
+
+let mainWindow: BrowserWindow | null = null;
+let activityWidget: ActivityWidgetController | null = null;
 
 function isTrustedUrl(url: string): boolean {
   try {
@@ -45,7 +54,14 @@ function createWindow(): BrowserWindow {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      backgroundThrottling: false,
     },
+  });
+
+  mainWindow = window;
+  activityWidget?.attachMainWindow(window);
+  window.on('closed', () => {
+    if (mainWindow === window) mainWindow = null;
   });
 
   window.once('ready-to-show', () => window.show());
@@ -98,7 +114,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('second-instance', () => {
-    const [window] = BrowserWindow.getAllWindows();
+    const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : BrowserWindow.getAllWindows()[0];
     if (!window) return;
     if (window.isMinimized()) window.restore();
     window.focus();
@@ -117,15 +133,22 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => callback(permission === 'fullscreen'));
     session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === 'fullscreen');
 
+    const baseUrl = DEV_SERVER_URL ?? APP_URL;
+    activityWidget = new ActivityWidgetController({
+      preloadPath: PRELOAD_PATH,
+      widgetUrl: `${baseUrl.replace(/#.*$/, '')}#/widget`,
+      isTrustedUrl,
+    });
+
     handleProtocols();
-    registerIpcHandlers(isTrustedUrl);
+    registerIpcHandlers(isTrustedUrl, activityWidget);
     createWindow();
     // Clean up any partial model downloads left by an abrupt exit; model download itself is opt-in.
     void cleanStaleModelFiles();
     startUpdateCheck();
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      if (!mainWindow || mainWindow.isDestroyed()) createWindow();
     });
   });
 
@@ -134,6 +157,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('before-quit', () => {
+    activityWidget?.dispose();
     cancelTranscription();
     shutdownSeparationModel();
   });

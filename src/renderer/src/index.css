@@ -333,3 +333,10 @@
     break-inside: avoid;
   }
 }
+
+/* Transparent frameless floating mini-widget window (#/widget). */
+html.widget-mode,
+body.widget-mode {
+  background: transparent !important;
+  overflow: hidden;
+}

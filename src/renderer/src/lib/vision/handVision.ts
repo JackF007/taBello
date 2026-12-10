@@ -67,13 +67,16 @@ function loadVideo(url: string, signal?: AbortSignal): Promise<HTMLVideoElement>
   });
 }
 
-/** Speed the video is run through: much faster than seeking frame by frame (each seek decodes again). */
+/** Speed the video is run through when visible: faster than seeking frame by frame. */
 const PLAYBACK_RATE = 8;
+/** If requestVideoFrameCallback stalls this long (e.g. window occluded), switch to direct seeking. */
+const FRAME_STALL_MS = 1400;
 
 /**
- * Calls `look` on a frame every STEP seconds of the video, in order, pausing the (muted) video while
- * it looks. Frames are delivered only while the window is in sight, so the video also waits while
- * TaBello is minimized or hidden: otherwise it would run on unwatched and parts would be missed.
+ * Calls `look` on a frame every STEP seconds of the video, in order.
+ * Uses fast muted playback + requestVideoFrameCallback while the window is visible, and seamlessly
+ * falls back to direct `currentTime` seeking whenever the window is hidden, minimized or occluded
+ * so tab reading and hand tracking keep running in the background without pausing.
  */
 function everyStep(video: HTMLVideoElement, look: (time: number) => Promise<void>, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -82,44 +85,158 @@ function everyStep(video: HTMLVideoElement, look: (time: number) => Promise<void
       return;
     }
     let next = 0;
+    let lastProcessed = -1;
     let done = false;
     let looking = false;
-    const play = () => {
-      if (!done && !looking && !document.hidden) void video.play().catch(finish);
+    let seeking = false;
+    let stalled = false;
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+    let seekTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingSeekHandler: (() => void) | null = null;
+    let vfcHandle: number | null = null;
+
+    const clearTimers = () => {
+      if (stallTimer !== null) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+      if (seekTimer !== null) {
+        clearTimeout(seekTimer);
+        seekTimer = null;
+      }
+      if (pendingSeekHandler) {
+        video.removeEventListener('seeked', pendingSeekHandler);
+        pendingSeekHandler = null;
+      }
+      if (vfcHandle !== null && typeof video.cancelVideoFrameCallback === 'function') {
+        video.cancelVideoFrameCallback(vfcHandle);
+        vfcHandle = null;
+      }
     };
-    const onVisibility = () => (document.hidden ? video.pause() : play());
+
     const finish = (error?: unknown) => {
       if (done) return;
       done = true;
+      clearTimers();
       document.removeEventListener('visibilitychange', onVisibility);
       video.pause();
       if (error) reject(error);
       else resolve();
     };
-    signal?.addEventListener('abort', () => finish(new DOMException('Stopped', 'AbortError')));
-    document.addEventListener('visibilitychange', onVisibility);
-    video.onended = () => finish();
-    video.onerror = () => finish(new Error('The video could not be read.'));
-    const onFrame = (_now: number, frame: VideoFrameCallbackMetadata) => {
+
+    const processFrame = (time: number) => {
       if (done) return;
-      if (frame.mediaTime + 1e-3 < next) {
-        video.requestVideoFrameCallback(onFrame);
+      if (lastProcessed >= 0 && time <= lastProcessed + 0.01) {
+        finish();
         return;
       }
-      video.pause();
+      lastProcessed = time;
       looking = true;
-      const time = frame.mediaTime;
       next = time + STEP;
       look(time).then(() => {
         looking = false;
         if (done) return;
-        video.requestVideoFrameCallback(onFrame);
-        play();
+        if (next >= video.duration - 0.05) {
+          finish();
+          return;
+        }
+        scheduleNext();
       }, finish);
     };
+
+    const seekStep = () => {
+      if (done || looking || seeking) return;
+      clearTimers();
+      video.pause();
+      if (!Number.isFinite(video.duration) || next >= video.duration - 0.05) {
+        finish();
+        return;
+      }
+      seeking = true;
+      const target = Math.min(next, Math.max(0, video.duration - 0.02));
+      const handleReady = () => {
+        if (pendingSeekHandler) {
+          video.removeEventListener('seeked', pendingSeekHandler);
+          pendingSeekHandler = null;
+        }
+        seeking = false;
+        if (done) return;
+        processFrame(video.currentTime);
+      };
+      if (Math.abs(video.currentTime - target) < 1e-3) {
+        seekTimer = setTimeout(handleReady, 0);
+        return;
+      }
+      pendingSeekHandler = handleReady;
+      video.addEventListener('seeked', handleReady);
+      try {
+        video.currentTime = target;
+      } catch (err) {
+        seeking = false;
+        finish(err);
+      }
+    };
+
+    const onFrame = (_now: number, frame: VideoFrameCallbackMetadata) => {
+      vfcHandle = null;
+      if (stallTimer !== null) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+      if (done || seeking) return;
+      stalled = false;
+      if (frame.mediaTime + 1e-3 < next) {
+        armPlayback();
+        return;
+      }
+      video.pause();
+      processFrame(frame.mediaTime);
+    };
+
+    const armPlayback = () => {
+      if (done || looking || seeking) return;
+      if (typeof video.requestVideoFrameCallback !== 'function') {
+        seekStep();
+        return;
+      }
+      vfcHandle = video.requestVideoFrameCallback(onFrame);
+      stallTimer = setTimeout(() => {
+        stallTimer = null;
+        if (done || looking || seeking) return;
+        // Compositor throttled or window occluded: fall back seamlessly to direct seeking.
+        stalled = true;
+        seekStep();
+      }, FRAME_STALL_MS);
+      if (video.paused) void video.play().catch(() => seekStep());
+    };
+
+    const scheduleNext = () => {
+      if (done || looking || seeking) return;
+      if (document.hidden || stalled) {
+        // Yield a tick so IPC/UI stay responsive while seeking in background.
+        seekTimer = setTimeout(seekStep, 0);
+      } else {
+        armPlayback();
+      }
+    };
+
+    const onVisibility = () => {
+      if (done) return;
+      if (document.hidden) {
+        // Window just hid/minimized: cancel stalled playback and switch immediately to seeking.
+        if (!looking && !seeking) seekStep();
+      } else {
+        stalled = false;
+        if (!looking && !seeking) scheduleNext();
+      }
+    };
+
+    signal?.addEventListener('abort', () => finish(new DOMException('Stopped', 'AbortError')));
+    document.addEventListener('visibilitychange', onVisibility);
+    video.onended = () => finish();
+    video.onerror = () => finish(new Error('The video could not be read.'));
     video.playbackRate = PLAYBACK_RATE;
-    video.requestVideoFrameCallback(onFrame);
-    play();
+    scheduleNext();
   });
 }
 

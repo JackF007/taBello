@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { requireApi } from '@/lib/api';
-import { isVideoFile } from '@/lib/format';
+import { requireApi, tabello } from '@/lib/api';
+import { formatDuration, isVideoFile } from '@/lib/format';
 import { projectMediaUrl, type HandVision, type Project } from '../../../../shared/ipc';
 import { watchHand } from './handVision';
 
@@ -27,6 +27,7 @@ export function useHandVision(project: Project, stringCount = 6, maxFret = 19): 
   useEffect(() => {
     if (watched || !video) return;
     const controller = new AbortController();
+    let completed = false;
     watchHand(projectMediaUrl(project.id), {
       signal: controller.signal,
       stringCount,
@@ -34,23 +35,58 @@ export function useHandVision(project: Project, stringCount = 6, maxFret = 19): 
       onProgress: (progress) => {
         if (!controller.signal.aborted) setState({ state: 'watching', progress });
       },
+      onInsight: (insight) => {
+        if (controller.signal.aborted || insight.kind !== 'scan-progress') return;
+        const pct = Math.round(insight.fraction * 100);
+        const meta = [
+          `${formatDuration(insight.time)} / ${formatDuration(insight.duration)}`,
+          insight.tabFrames > 0 ? `${insight.tabFrames} tab` : '',
+          insight.handFrames > 0 ? `${insight.handFrames} hand` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        void tabello?.setActivityStatus({
+          state: 'active',
+          title: project.title,
+          stage: 'Watching video',
+          detail:
+            insight.tabFrames > 0
+              ? 'Reading on-screen tablature & tracking finger positions…'
+              : 'Scanning video for guitar neck & fretting hand…',
+          percent: pct,
+          stagePercent: pct,
+          meta,
+        });
+      },
     })
       .then(async (vision) => {
         if (controller.signal.aborted) return;
+        completed = true;
         setState({ state: 'done', vision, fresh: true });
+        void tabello?.setActivityStatus({
+          state: 'done',
+          title: project.title,
+          stage: 'Video scan complete',
+          detail: vision.tab ? 'On-screen tab synchronized — click to view' : 'Finger positions applied — click to view',
+          percent: 100,
+        });
         await requireApi().saveProjectVision(project.id, vision);
         queryClient.setQueryData<Project>(['project', project.id], (old) => (old ? { ...old, vision } : old));
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
+        void tabello?.setActivityStatus({ state: 'idle', title: '', stage: '', detail: '', percent: 0 });
         if (!(error instanceof DOMException && error.name === 'AbortError')) {
           // Not kept: the next time the project opens, the video is watched again.
           console.warn('The hand could not be watched in the video', error);
           setState({ state: 'none' });
         }
       });
-    return () => controller.abort();
-  }, [project.id, watched, video, stringCount, maxFret, queryClient]);
+    return () => {
+      controller.abort();
+      if (!completed) void tabello?.setActivityStatus({ state: 'idle', title: '', stage: '', detail: '', percent: 0 });
+    };
+  }, [project.id, project.title, watched, video, stringCount, maxFret, queryClient]);
 
   return state;
 }

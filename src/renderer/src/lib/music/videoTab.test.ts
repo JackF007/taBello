@@ -181,6 +181,31 @@ describe('notesFromVideoTab', () => {
     const whole = result.notes.find((n) => n.string === 0)!;
     expect(whole.duration).toBeCloseTo(barLen, 1);
   });
+
+  it('never emits negative click or note timestamps when bar 1 starts slightly before t = 0', () => {
+    // Clipped bar 1 (2.5..4.0 s) before steady 58 BPM bars starting at 4.139 s:
+    // extrapolating bar 0 back 4 beats lands at -0.002 s, which must stay >= 0 for IPC validation.
+    const barLen = 240 / 58;
+    const clippedTab: VideoTab = {
+      version: 1,
+      strings: 6,
+      bars: [
+        { start: 2.5, end: 4.0, columns: [{ at: 0.24, notes: [{ line: 3, fret: 6, tied: false }] }] },
+        ...Array.from({ length: 5 }, (_, k) => ({
+          start: 4.0 + k * 4.0,
+          end: 8.0 + k * 4.0,
+          columns: [{ at: 0.09, notes: [{ line: 5, fret: 3, tied: false }] }],
+        })),
+      ],
+    };
+    const steadyHeard = Array.from({ length: 5 }, (_, k) => heardNote(4.136 + k * barLen, 43));
+    const result = notesFromVideoTab(clippedTab, steadyHeard, STANDARD)!;
+    expect(result.clicks.clicks.every((t) => t >= 0)).toBe(true);
+    expect(result.clicks.accents.every((t) => t >= 0)).toBe(true);
+    expect(result.notes.every((n) => n.start >= 0)).toBe(true);
+    expect(result.clicks.period).toBeGreaterThan(0.15);
+    expect(result.clicks.period).toBeLessThan(3);
+  });
 });
 
 describe('tabTuning', () => {

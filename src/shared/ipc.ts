@@ -34,7 +34,26 @@ export const IpcChannels = {
   importSeparationModel: 'separation:import',
   deleteSeparationModel: 'separation:delete',
   separationModelChanged: 'separation:changed',
+  activityUpdate: 'activity:update',
+  activityGet: 'activity:get',
+  activityChanged: 'activity:changed',
+  activityFocusMain: 'activity:focus-main',
+  activityDismissWidget: 'activity:dismiss-widget',
 } as const;
+
+/** Live status of an in-progress analysis, shared with the floating background mini-widget. */
+export interface ActivityStatus {
+  state: 'idle' | 'active' | 'done';
+  title: string;
+  stage: string;
+  detail: string;
+  /** Overall completion percentage (0..100). */
+  percent: number;
+  /** Stage-level sub-progress percentage (0..100). */
+  stagePercent?: number;
+  /** Compact telemetry line (e.g. "0:42 / 2:37 · 68 tab · 12 hand"). */
+  meta?: string;
+}
 
 export interface AppInfo {
   name: string;
@@ -353,4 +372,14 @@ export interface TabelloApi {
   deleteSeparationModel(): Promise<SeparationModelStatus>;
   /** The model's status whenever it changes (download progress included). Returns an unsubscribe function. */
   onSeparationModelChange(listener: (status: SeparationModelStatus) => void): () => void;
+  /** Publishes live analysis progress so the floating mini-widget stays up to date in background. */
+  setActivityStatus(status: ActivityStatus): Promise<void>;
+  /** Current analysis status (used by the floating mini-widget on mount). */
+  getActivityStatus(): Promise<ActivityStatus>;
+  /** Subscribes to live activity updates in the floating mini-widget. */
+  onActivityStatus(listener: (status: ActivityStatus) => void): () => void;
+  /** Restores and focuses the main TaBello window (called when clicking the mini-widget). */
+  focusMainWindow(): Promise<void>;
+  /** Hides the mini-widget for the current background session without cancelling the job. */
+  dismissWidget(): Promise<void>;
 }

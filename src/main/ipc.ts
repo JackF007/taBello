@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   IpcChannels,
   SENSITIVITIES,
+  type ActivityStatus,
   type AppInfo,
   type ExportFormat,
   type IpcResult,
@@ -25,6 +26,7 @@ import { checkForUpdate } from './updates';
 import * as separationModel from './separation/model';
 import * as projects from './projects';
 import * as transcription from './transcription/service';
+import { IDLE_ACTIVITY, type ActivityWidgetController } from './widget';
 
 const EXPORT_FILTERS: Record<ExportFormat, Electron.FileFilter> = {
   pdf: { name: 'PDF document', extensions: ['pdf'] },
@@ -94,7 +96,29 @@ function assertTrustedSender(event: IpcMainInvokeEvent, isTrustedUrl: (url: stri
   }
 }
 
-export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean): void {
+function parseActivityStatus(raw: unknown): ActivityStatus | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (r.state !== 'idle' && r.state !== 'active' && r.state !== 'done') return null;
+  if (typeof r.title !== 'string' || typeof r.stage !== 'string' || typeof r.detail !== 'string') return null;
+  if (typeof r.percent !== 'number' || !Number.isFinite(r.percent)) return null;
+  const stagePercent =
+    typeof r.stagePercent === 'number' && Number.isFinite(r.stagePercent)
+      ? Math.max(0, Math.min(100, Math.round(r.stagePercent)))
+      : undefined;
+  const meta = typeof r.meta === 'string' ? r.meta.slice(0, 140) : undefined;
+  return {
+    state: r.state,
+    title: r.title.slice(0, 160),
+    stage: r.stage.slice(0, 80),
+    detail: r.detail.slice(0, 240),
+    percent: Math.max(0, Math.min(100, Math.round(r.percent))),
+    ...(stagePercent !== undefined ? { stagePercent } : {}),
+    ...(meta !== undefined ? { meta } : {}),
+  };
+}
+
+export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean, activityWidget?: ActivityWidgetController): void {
   // Every handler validates the sender first, then treats its arguments as untrusted input.
   const handle = <Args extends unknown[], R>(channel: string, handler: (event: IpcMainInvokeEvent, ...args: Args) => R) =>
     ipcMain.handle(channel, (event, ...args) => {
@@ -367,5 +391,21 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean): voi
     } catch (error) {
       return fail('failed', `Could not save the file: ${error instanceof Error ? error.message : String(error)}`);
     }
+  });
+
+  handle(IpcChannels.activityUpdate, (_event, payload: unknown): void => {
+    const status = parseActivityStatus(payload);
+    if (!status) return;
+    activityWidget?.setStatus(status);
+  });
+
+  handle(IpcChannels.activityGet, (): ActivityStatus => activityWidget?.getStatus() ?? IDLE_ACTIVITY);
+
+  handle(IpcChannels.activityFocusMain, (): void => {
+    activityWidget?.focusMainWindow();
+  });
+
+  handle(IpcChannels.activityDismissWidget, (): void => {
+    activityWidget?.dismissWidget();
   });
 }
