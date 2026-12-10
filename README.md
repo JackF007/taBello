@@ -1,3 +1,5 @@
+<img src="build/icon.svg" width="96" alt="TaBello logo: a sound wave opening into the strings of a tab">
+
 # TaBello
 
 **Turn any recording into guitar, bass or ukulele tabs — entirely on your computer.**

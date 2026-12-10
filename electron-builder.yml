@@ -2,7 +2,8 @@
 # - macOS: ad-hoc signed ("-"); users confirm the first launch in System Settings → Privacy & Security.
 # - Windows: unsigned; SmartScreen shows "More info → Run anyway" until the app builds reputation.
 # - Linux: AppImage (runs on any distribution without installation) and .deb.
-# The app icon is build/icon.png, rendered from build/icon.svg.
+# The app icon is build/icon.png (and build/icon.ico for Windows, with the simpler build/icon-small.svg
+# drawn at 48 px and below), rendered from build/icon.svg.
 appId: org.tabello.app
 productName: TaBello
 # Shown as the publisher and copyright in the installers and in the app's About box.
