@@ -10,8 +10,13 @@ TaBello turns audio and video recordings into guitar, bass and ukulele tabs, on 
 - **Isolate an instrument from a band** with Demucs, downloaded once (about 100 MB).
 - **Watches the hand in videos** (MediaPipe): where the fretting hand is seen, notes are written where
   it plays, and the tab is checked against it.
-- **Reads the tab a video shows** (lessons with a Guitar Pro or Songsterr tab on screen): its strings,
-  frets, bars and tempo, timed by the recording, as a version of the notes.
+- **Reads and prioritizes on-screen tabs in videos** (lessons with a Guitar Pro or Songsterr tab on
+  screen): during initial analysis, TaBello compares the video's tab against the audio, synchronizes
+  tempo and rhythm to the real played beats, and automatically prioritizes it when it matches —
+  showing live progress and AI reasoning steps along the way.
+- **Background scanning & floating mini-widget**: video tab and hand analysis keep running smoothly
+  when you switch apps or minimize TaBello, with a compact always-on-top corner widget to follow
+  progress and jump back in one click.
 - A band heard under the instrument is said so, with a button to isolate it; its bass no longer
   makes TaBello pick a lower tuning.
 - **Practice**: playback with real instrument sounds or along the original recording, the neck

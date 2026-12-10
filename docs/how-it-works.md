@@ -41,27 +41,30 @@ responsive, and cancelling simply ends the process.
    hammer-on or pull-off. A vibrato is a regular wobble of the pitch at 3.5–9 Hz, at least ±0.1
    semitone, for two cycles or more; it is measured where it happens (after a still attack, or on a
    bent note held at its height), on the pitch read between the contour's bins.
-7. **Is it music?** (`src/shared/music-signal.ts`). Speech, noise, silence or a file that is not a
-   recording give almost no notes. With fewer than two the file is refused with an explanation;
-   with a handful, or very few for a long recording, the project opens with a warning. The limits sit
-   well below what a slow melody produces, so real music is never refused.
+7. **Is it music?** (`src/main/transcription/musicCheck.ts`, `src/shared/music-signal.ts`). A fast
+   pre-check rejects silence and broadband non-tonal noise before running the neural networks; after
+   note detection, pure speech (short high-glide fragments and fricatives) and sparse stray blips are
+   refused with an explanation, while recordings with very few notes open with a warning.
 
 ## 2. Watching the hand (videos only, `src/renderer/src/lib/vision/`)
 
-Twice a second, a frame of the video is analysed in the window. The neck is found with plain image
-processing (`fretboard.ts`): strings are long parallel lines, frets the wires across them, fitted to
-the rule that each fret is 2<sup>−1/12</sup> closer to the next. The hand comes from Google's
+Twice a second, a frame of the video is analysed in the window (continuing smoothly in the background
+when minimized or behind another app, with a compact floating mini-widget showing live progress). The
+neck is found with plain image processing (`fretboard.ts`, cropping out any on-screen tab strip first):
+strings are long parallel lines, frets the wires across them, fitted to the rule that each fret is
+2<sup>−1/12</sup> closer to the next. The hand comes from Google's
 [MediaPipe](https://github.com/google-ai-edge/mediapipe) hand landmarker (bundled, runs locally). The
 result is, moment by moment, which frets the fingertips were over. It never changes *which* notes are
-written, only *where*: the fingering prefers positions under the hand (see below), and the project
-page says how many fretted notes of the tab the video confirms. Where the neck or the hand is not
-in sight, the tab is written from the sound alone.
+written, only *where*: the fingering prefers positions under the hand (see below), and when notes are
+placed from audio, the project page says how many fretted notes the video confirms. Where the neck or
+the hand is not in sight, the tab is written from the sound alone.
 
 ## 3. Reading a tab shown in the video (`tabReader.ts`, `tabTimeline.ts`)
 
 Many lessons show a tab (made with Guitar Pro, Songsterr…) under or over the player, with the bar
-being played lit up. In the same pass over the video, each frame is read at the video's own size,
-in a worker:
+being played lit up. In the same pass over the video, each frame is read at up to 720p resolution,
+in a worker (scaling all line/bar/highlight thresholds with resolution so 360p, 720p and 1080p+ read
+cleanly):
 
 1. **The staff**: six (or four) equally spaced long lines on light paper.
 2. **The bar lines**: columns drawn from the top line to the bottom one and no further (a note's
@@ -74,12 +77,11 @@ in a worker:
 
 Frame after frame, the lit bars give when each bar starts and ends (`tabTimeline.ts`): the same bar
 is recognised by where it is and what it holds, a bar split by the page scrolling is joined, and a
-bar repeated in place is split again. `lib/music/videoTab.ts` then writes the numbers on their
-strings and frets, moves each column onto the note heard at that moment, picks the tuning whose
-pitches match what is heard, and gives the bars as beats, as a metronome would, so that the bars
-written are the video's, one for one (a shorter bar, such as a 2/4 among bars of 4/4, is written at
-twice the tempo). The project page offers it as a version of the notes, *Tab in the video*; the
-notes heard stay one click away.
+bar repeated in place is split again. During initial analysis, `lib/music/videoTab.ts` compares the
+on-screen tab against the notes heard in the audio (`evaluateVideoTab`), picks the matching tuning,
+fits the exact tempo across audio-confirmed downbeats, aligns columns monotonically to the played
+audio onsets (handling non-linear engraving spacing), and automatically prioritizes the video's tab
+whenever it agrees with the recording.
 
 ## 4. Writing (`src/renderer/src/lib/music/`)
 

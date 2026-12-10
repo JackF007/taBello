@@ -30,10 +30,6 @@ function ffmpegPath(): string | null {
   return ffmpegStatic?.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`) ?? null;
 }
 
-export function isTranscribing(): boolean {
-  return active !== null;
-}
-
 export function cancelTranscription(): void {
   if (!active || active.cancelled) return;
   active.cancelled = true;

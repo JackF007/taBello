@@ -8,8 +8,8 @@ and packaged with electron-builder.
 
 | Process | Code | What it does |
 | --- | --- | --- |
-| **Main** | `src/main/` | Windows, the project library on disk, file dialogs, the separation model, the update check, the log. The only process with access to files and the network. |
-| **Transcription** (one per job) | `src/main/transcription/` | A `utilityProcess` started for each transcription: FFmpeg, Demucs, Basic Pitch, clean-up. Cancelling ends it. |
+| **Main** | `src/main/` | Main window and floating background mini-widget (`widget.ts`), the project library on disk, file dialogs, the separation model, the update check, the log. The only process with access to files and the network. |
+| **Transcription** (one per job) | `src/main/transcription/` | A `utilityProcess` started for each transcription: FFmpeg, non-musical signal check (`musicCheck.ts`), Demucs, Basic Pitch, clean-up. Cancelling ends it. |
 | **Window** (renderer) | `src/renderer/` | The pages, the music engine (`lib/music/`), hand watching (`lib/vision/`), alphaTab. Sandboxed, no Node.js. |
 | **Preload** | `src/preload/` | Exposes the `window.tabello` API: one function per IPC channel, nothing else. |
 
