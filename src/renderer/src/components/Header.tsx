@@ -7,7 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { isMenuMusicPlaying, subscribeMenuMusic } from '@/lib/menuMusic';
 import { usePreferences } from '@/lib/preferences';
 import { cn } from '@/lib/utils';
-import Equalizer from './Equalizer';
+import Logo from './Logo';
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
   cn(
@@ -42,7 +42,7 @@ const Header = () => {
           className="flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label="TaBello home"
         >
-          <Equalizer active={musicPlaying} className="h-5" />
+          <Logo active={musicPlaying} className="h-7" />
           <span className="font-display text-xl tracking-wide">
             Ta<span className="text-fire">Bello</span>
           </span>
