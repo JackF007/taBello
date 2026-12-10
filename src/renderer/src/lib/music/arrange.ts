@@ -7,7 +7,7 @@ import { anchorBeat, beatGrid, constantGrid } from './tempo';
 import { detectKey } from './theory';
 
 /** Durations are counted in ticks: 12 per quarter note, so both 16th notes (3) and triplets (4) are whole numbers. */
-export const TICKS_PER_QUARTER = 12;
+const TICKS_PER_QUARTER = 12;
 
 /** Playing techniques written on a tab note. */
 export interface Techniques {

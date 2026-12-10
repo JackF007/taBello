@@ -52,7 +52,7 @@ const FPS = 100;
  * all a note in the low register (a bass note) or a long note (one that rings for a beat or more),
  * which in an even stream of 8ths tell the beats from the off-beats.
  */
-export function noteAccents(notes: NoteEvent[], period: number): number[] {
+function noteAccents(notes: NoteEvent[], period: number): number[] {
   const sorted = notes.map((n) => n.pitch).sort((a, b) => a - b);
   const lowRegister = Math.min(sorted[Math.floor(sorted.length * 0.2)] ?? 0, (sorted[Math.floor(sorted.length / 2)] ?? 0) - 1);
   // Notes in start order, to find the notes struck with each one.
@@ -80,7 +80,7 @@ export function noteAccents(notes: NoteEvent[], period: number): number[] {
  * fall on strong onsets while successive intervals stay close to the expected period, so the
  * tracker can follow a tempo that drifts or changes. Returns beat times in seconds.
  */
-export function trackBeats(notes: NoteEvent[], bpm: number): number[] {
+function trackBeats(notes: NoteEvent[], bpm: number): number[] {
   if (notes.length === 0) return [];
   const end = Math.max(...notes.map((n) => n.start + n.duration)) + 1;
   const length = Math.ceil(end * FPS);

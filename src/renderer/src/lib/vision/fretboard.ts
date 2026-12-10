@@ -131,7 +131,7 @@ const peaks = (profile: Float32Array, radius: number, threshold: number) => {
  * Directions the strings may run in: the strongest orientations of nearly horizontal edges, best
  * first (a shelf or a window frame can be as strong as the strings: each one is tried).
  */
-export function stringAngles(g: Gray, count = 3): number[] {
+function stringAngles(g: Gray, count = 3): number[] {
   const { gx, gy } = sobel(blur(g));
   const magnitude = new Float32Array(gx.length);
   for (let i = 0; i < gx.length; i++) magnitude[i] = Math.hypot(gx[i], gy[i]);
@@ -196,7 +196,7 @@ function refineAngle(g: Gray, angle: number): number {
 }
 
 /** The picture turned so that the strings are horizontal (same size, nearest pixel). */
-export function straighten(g: Gray, angle: number): Gray {
+function straighten(g: Gray, angle: number): Gray {
   const out = new Float32Array(g.data.length);
   const cx = g.width / 2;
   const cy = g.height / 2;

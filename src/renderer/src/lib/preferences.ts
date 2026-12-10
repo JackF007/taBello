@@ -3,7 +3,7 @@ import { tabello } from '@/lib/api';
 import { setMusicEnabled, setMusicVolume } from '@/lib/menuMusic';
 import type { Preferences } from '../../../shared/ipc';
 
-export const PREFERENCES_KEY = ['preferences'] as const;
+const PREFERENCES_KEY = ['preferences'] as const;
 
 export function usePreferences() {
   const queryClient = useQueryClient();

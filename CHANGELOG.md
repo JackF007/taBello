@@ -7,7 +7,7 @@ TaBello turns audio and video recordings into guitar, bass and ukulele tabs, on 
 - **Transcription**: notes detected by Spotify's Basic Pitch; tempo, key, time signature (with
   tempo changes and a metronome taken out), tuning and capo detected; melody or accompaniment;
   playing techniques (bends, slides, hammer-ons, pull-offs, vibrato); chord names and diagrams.
-- **Isolate an instrument from a band** with Demucs, downloaded once (about 100 MB).
+- **Isolate an instrument from a band** with Demucs, downloaded once (98 MB).
 - **Watches the hand in videos** (MediaPipe): where the fretting hand is seen, notes are written where
   it plays, and the tab is checked against it.
 - **Reads and prioritizes on-screen tabs in videos** (lessons with a Guitar Pro or Songsterr tab on
