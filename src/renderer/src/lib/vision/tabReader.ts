@@ -82,7 +82,7 @@ function inkOf(gray: Float32Array, width: number, height: number): Float32Array 
 const INKED = 28;
 
 /** Finds the lines of a tab with `strings` strings: equally spaced long horizontal lines on paper. */
-export function findStaff(ink: Float32Array, width: number, height: number, strings: number): TabStaff | null {
+function findStaff(ink: Float32Array, width: number, height: number, strings: number): TabStaff | null {
   const share = new Float32Array(height);
   for (let y = 0; y < height; y++) {
     let count = 0;
@@ -352,7 +352,7 @@ const TEMPLATES = GLYPH_TEMPLATES.map(({ char, aspect, data }) => {
 });
 
 /** The character a blob most looks like, with how sure (dot product, aspect accounted for). */
-export function classifyGlyph(glyph: { vector: Float32Array; aspect: number }, allowParens = true): { char: string; score: number } {
+function classifyGlyph(glyph: { vector: Float32Array; aspect: number }, allowParens = true): { char: string; score: number } {
   let best = { char: '?', score: -Infinity };
   for (const template of TEMPLATES) {
     if (!allowParens && (template.char === '(' || template.char === ')')) continue;

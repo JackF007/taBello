@@ -49,7 +49,7 @@ npm run test:e2e   # on Linux without a display: xvfb-run -a npm run test:e2e
 - `src/renderer/src/lib/music/` — the music engine: tempo, key, quantization, capo, fingering, alphaTex,
   MIDI and Guitar Pro export. It is plain TypeScript with unit tests, a good place to start.
 - `src/shared/instruments.ts` — instruments and tunings. Adding a tuning is a one-line change.
-- `src/renderer/src/pages/` — the three screens (Transcribe, Library, Project).
+- `src/renderer/src/pages/` — the screens (Transcribe, Library, Project) and the floating progress widget.
 
 ## Pull requests
 

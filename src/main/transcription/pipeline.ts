@@ -287,7 +287,7 @@ export function mergeRetriggeredNotes(notes: NoteEvent[], repicks: Set<NoteEvent
  * Low notes are analysed over long windows, so Basic Pitch can hear one shortly before it is
  * plucked: a short fragment without any pick click that runs into the same pitch, clearly attacked.
  */
-export function dropPreEchoes(notes: NoteEvent[]): NoteEvent[] {
+function dropPreEchoes(notes: NoteEvent[]): NoteEvent[] {
   return notes.filter(
     (early) =>
       !(
@@ -312,7 +312,7 @@ export function dropPreEchoes(notes: NoteEvent[]): NoteEvent[] {
  * strings have decayed; it then infers the note without an onset. Such a note, starting shortly after
  * a chord that was clearly attacked (and before anything else is), belongs to that chord.
  */
-export function alignInferredOnsets(notes: NoteEvent[]): NoteEvent[] {
+function alignInferredOnsets(notes: NoteEvent[]): NoteEvent[] {
   const strong = notes.filter((n) => (n.onset ?? 1) >= 0.6).sort((a, b) => a.start - b.start);
   return notes.map((note) => {
     if (note.onset === undefined || note.onset >= 0.4) return note;

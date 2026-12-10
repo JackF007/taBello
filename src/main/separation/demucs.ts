@@ -10,7 +10,7 @@ import { ispec, magnitude, spec, type ComplexTensor, type Tensor } from './demuc
 
 export const DEMUCS_SAMPLE_RATE = 44100;
 /** The model's sources, in output order (4-stem htdemucs; 6-stem htdemucs_6s appends guitar, piano). */
-export const DEMUCS_SOURCES = ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano'] as const;
+const DEMUCS_SOURCES = ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano'] as const;
 export type DemucsSource = (typeof DEMUCS_SOURCES)[number];
 
 const SEGMENT = Math.floor(7.8 * DEMUCS_SAMPLE_RATE);

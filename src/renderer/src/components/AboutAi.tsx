@@ -2,9 +2,8 @@ import type { ReactNode } from 'react';
 import { AudioWaveform, Brain, Hand, Layers, Music, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { formatMegabytes } from '@/lib/format';
 import { useSeparationModel } from '@/lib/separationModel';
-
-const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
 
 const Model = ({ icon, title, by, children }: { icon: ReactNode; title: string; by: string; children: ReactNode }) => (
   <section className="flex gap-3">
@@ -45,7 +44,7 @@ const AboutAi = ({ className }: { className?: string }) => {
             <p className="text-muted-foreground">
               Splits a band recording into drums, bass, vocals and the rest, so <em>Isolate</em> can give the bass, or the guitars,
               alone. Used only with <em>Isolate</em>. Its weights are for personal and research use, so TaBello downloads them once
-              by itself ({model ? megabytes(model.downloadBytes) : '…'}, {model ? megabytes(model.sizeBytes) : '…'} on disk)
+              by itself ({model ? formatMegabytes(model.downloadBytes) : '…'}, {model ? formatMegabytes(model.sizeBytes) : '…'} on disk)
               instead of shipping them.
             </p>
             <p className="text-muted-foreground">

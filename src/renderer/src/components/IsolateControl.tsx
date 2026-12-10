@@ -8,10 +8,9 @@ import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useToast } from '@/hooks/use-toast';
 import { requireApi } from '@/lib/api';
+import { formatMegabytes } from '@/lib/format';
 import { useSeparationModel } from '@/lib/separationModel';
 import type { SeparationModelStatus } from '../../../shared/ipc';
-
-const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
 
 interface IsolateControlProps {
   /** e.g. "guitar". */
@@ -104,7 +103,7 @@ const IsolateControl = ({ instrumentName, checked, onCheckedChange, disabled }: 
             <TooltipContent className="max-w-xs text-sm leading-snug">
               Demucs (by Meta) is the AI model behind <em>Isolate</em>: it splits a band recording into drums, bass, vocals and the
               rest, so the instrument you chose is transcribed alone. It runs on your computer and takes{' '}
-              {megabytes(model.sizeBytes)}. Removing it frees that space; your tabs stay, only <em>Isolate</em> stops until you
+              {formatMegabytes(model.sizeBytes)}. Removing it frees that space; your tabs stay, only <em>Isolate</em> stops until you
               download it again.
             </TooltipContent>
           </Tooltip>
@@ -114,9 +113,9 @@ const IsolateControl = ({ instrumentName, checked, onCheckedChange, disabled }: 
             className="text-muted-foreground"
             onClick={() => setConfirmRemove(true)}
             disabled={disabled}
-            aria-label={`Remove Demucs (${megabytes(model.sizeBytes)})`}
+            aria-label={`Remove Demucs (${formatMegabytes(model.sizeBytes)})`}
           >
-            <Trash2 className="h-3.5 w-3.5 mr-1" /> Remove ({megabytes(model.sizeBytes)})
+            <Trash2 className="h-3.5 w-3.5 mr-1" /> Remove ({formatMegabytes(model.sizeBytes)})
           </Button>
         </div>
       )}
@@ -127,7 +126,7 @@ const IsolateControl = ({ instrumentName, checked, onCheckedChange, disabled }: 
             <DialogTitle>Remove the separation model?</DialogTitle>
             <DialogDescription>
               This deletes Demucs, the AI model (by Meta) that isolates an instrument from a band recording, and frees
-              {model && ` ${megabytes(model.sizeBytes)}`}. Your transcriptions stay. TaBello still writes tabs; only <em>Isolate</em>{' '}
+              {model && ` ${formatMegabytes(model.sizeBytes)}`}. Your transcriptions stay. TaBello still writes tabs; only <em>Isolate</em>{' '}
               stops working until you download the model again.
             </DialogDescription>
           </DialogHeader>
@@ -150,7 +149,7 @@ const IsolateControl = ({ instrumentName, checked, onCheckedChange, disabled }: 
             </DialogTitle>
             <DialogDescription>
               To isolate an instrument from a mix, TaBello uses Demucs (Hybrid Transformer Demucs by Meta), which runs on your
-              computer like everything else. Its model is downloaded once ({model && megabytes(model.downloadBytes)}, {model && megabytes(model.sizeBytes)} on
+              computer like everything else. Its model is downloaded once ({model && formatMegabytes(model.downloadBytes)}, {model && formatMegabytes(model.sizeBytes)} on
               disk) and checked before use.
             </DialogDescription>
           </DialogHeader>

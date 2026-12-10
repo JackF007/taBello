@@ -48,15 +48,6 @@
     --gh-blue: #2e9bff;
     --gh-orange: #ff8a1f;
     --gh-purple: #b45cff;
-
-    --sidebar-background: 246 32% 9%;
-    --sidebar-foreground: 240 33% 96%;
-    --sidebar-primary: 28 100% 56%;
-    --sidebar-primary-foreground: 246 40% 6%;
-    --sidebar-accent: 246 26% 19%;
-    --sidebar-accent-foreground: 240 33% 96%;
-    --sidebar-border: 246 24% 18%;
-    --sidebar-ring: 28 100% 56%;
   }
 
   html {
@@ -236,15 +227,6 @@
 @keyframes spin-angle {
   to {
     --angle: 360deg;
-  }
-}
-
-@keyframes stage-drift {
-  from {
-    transform: translate(0, 0) scale(1);
-  }
-  to {
-    transform: translate(12vmax, 8vmax) scale(1.2);
   }
 }
 
