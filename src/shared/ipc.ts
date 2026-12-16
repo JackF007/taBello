@@ -126,6 +126,8 @@ export interface NoteEvent {
   bend?: number;
   /** While transcribing only (not saved): seconds from the start to where a bend reaches its pitch. */
   bendAt?: number;
+  /** While transcribing only (not saved): the pitch leaves the note by a step, as to another fret, not a glide. */
+  stepOut?: boolean;
   /** The bend goes back down to the original pitch. */
   release?: boolean;
   /** Pitch glide at the start of the note, in semitones relative to it (negative: from below). */
