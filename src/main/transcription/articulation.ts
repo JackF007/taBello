@@ -17,6 +17,11 @@ const MIN_CONTOUR = 0.3 * 255;
 const MIN_GLIDE = 0.5;
 /** Shortest note that can carry a bend. */
 const MIN_BEND_SECONDS = 0.15;
+/**
+ * A run (a scale, a chromatic line): its notes are short and follow each other by steps. A "bend"
+ * this short among them is two notes of the run played legato, not a bend: a bend is held.
+ */
+const RUN_NOTE_SECONDS = 0.4;
 
 export interface FrameNote {
   startFrame: number;
@@ -288,6 +293,16 @@ export function mergeBends(notes: NoteEvent[]): NoteEvent[] {
   // seems to come from only two thirds of the way.
   const glidedFrom = (next: NoteEvent, previous: NoteEvent) => (next.slideIn ?? 0) <= -(next.pitch - previous.pitch) + 0.25;
   const follows = (next: NoteEvent, previous: NoteEvent) => next.start >= end(previous) - 0.05 && next.start <= end(previous) + 0.15;
+  /** A short note a step away from `pitch`, played right before `at` (or right after it). */
+  const runStep = (pitch: number, at: number, before: boolean, own: NoteEvent[]) =>
+    sorted.some((o) => {
+      const step = Math.abs(o.pitch - pitch);
+      if (removed.has(o) || own.includes(o) || step < 1 || step > 3 || o.duration > RUN_NOTE_SECONDS) return false;
+      return before ? Math.abs(end(o) - at) <= 0.08 && o.start < at - 0.03 : Math.abs(o.start - at) <= 0.08;
+    });
+  /** From `first` to the end of `last`: short, with a step of a run just before or just after it. */
+  const inRun = (first: NoteEvent, last: NoteEvent) =>
+    end(last) - first.start <= RUN_NOTE_SECONDS && (runStep(first.pitch, first.start, true, [first, last]) || runStep(last.pitch, end(last), false, [first, last]));
 
   for (const note of sorted) {
     // A note left by a step to the next one is a slur (hammer-on, pull-off), however it then sounds.
@@ -302,7 +317,7 @@ export function mergeBends(notes: NoteEvent[]): NoteEvent[] {
         weakAfter(n, note) &&
         ((note.slideOut ?? 0) >= n.pitch - note.pitch - 0.5 || glidedFrom(n, note)),
     );
-    if (!bent) continue;
+    if (!bent || inRun(note, bent)) continue;
     removed.add(bent);
     note.bend = bent.pitch - note.pitch;
     note.bendAt = Number((bent.start - note.start).toFixed(3));
@@ -328,7 +343,7 @@ export function mergeBends(notes: NoteEvent[]): NoteEvent[] {
     const up = Math.round(note.slideOut);
     if (note.slideOut < 0.8 || up > 2) continue;
     const next = sorted.find((n) => !removed.has(n) && n.pitch === note.pitch + up && n.start >= end(note) - 0.05 && n.start <= end(note) + 0.6);
-    if (next && picked(next)) continue;
+    if ((next && picked(next)) || inRun(note, note)) continue;
     note.bend = up;
     note.bendAt = note.duration;
     delete note.slideOut;
