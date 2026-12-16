@@ -284,6 +284,9 @@ export function mergeBends(notes: NoteEvent[]): NoteEvent[] {
   const weakAfter = (next: NoteEvent, previous: NoteEvent) =>
     next.attack !== undefined && previous.attack !== undefined && next.attack < 0.5 && next.attack < previous.attack * 0.7;
   // The glide between the two can fall outside both notes (up to ~150 ms for a slow bend).
+  // Seen from the bent pitch, it comes from (nearly) the picked note: a slur blurred by the contours
+  // seems to come from only two thirds of the way.
+  const glidedFrom = (next: NoteEvent, previous: NoteEvent) => (next.slideIn ?? 0) <= -(next.pitch - previous.pitch) + 0.25;
   const follows = (next: NoteEvent, previous: NoteEvent) => next.start >= end(previous) - 0.05 && next.start <= end(previous) + 0.15;
 
   for (const note of sorted) {
@@ -297,7 +300,7 @@ export function mergeBends(notes: NoteEvent[]): NoteEvent[] {
         n.pitch - note.pitch >= 1 &&
         n.pitch - note.pitch <= 2 &&
         weakAfter(n, note) &&
-        ((note.slideOut ?? 0) >= n.pitch - note.pitch - 0.5 || (n.slideIn ?? 0) <= -(n.pitch - note.pitch) + 0.5),
+        ((note.slideOut ?? 0) >= n.pitch - note.pitch - 0.5 || glidedFrom(n, note)),
     );
     if (!bent) continue;
     removed.add(bent);
@@ -320,7 +323,8 @@ export function mergeBends(notes: NoteEvent[]): NoteEvent[] {
   // (Not when the higher note is then picked: the glide was only the way into it.)
   const picked = (n: NoteEvent) => (n.attack ?? 0) >= 0.5 || (n.onset ?? 0) >= 0.6;
   for (const note of sorted) {
-    if (removed.has(note) || note.bend || note.stepOut || note.slideOut === undefined) continue;
+    // (A note too short to hold a bend: a glide of the pitch track, as in analyzeArticulation.)
+    if (removed.has(note) || note.bend || note.stepOut || note.slideOut === undefined || note.duration < MIN_BEND_SECONDS) continue;
     const up = Math.round(note.slideOut);
     if (note.slideOut < 0.8 || up > 2) continue;
     const next = sorted.find((n) => !removed.has(n) && n.pitch === note.pitch + up && n.start >= end(note) - 0.05 && n.start <= end(note) + 0.6);
