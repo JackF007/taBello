@@ -97,6 +97,17 @@ describe('mergeBends', () => {
     expect(mergeBends(slur)).toEqual(slur);
     const glideUp = [note(0, 0.3, 64, { attack: 0.9, slideOut: 1, stepOut: true })];
     expect(mergeBends(glideUp)[0].bend).toBeUndefined();
+    // Seen only from the next note, a glide from two thirds of the way is a blurred slur; from the
+    // note itself, a bend.
+    const blurred = [note(0, 0.3, 64, { attack: 0.9 }), note(0.3, 0.5, 65, { attack: 0, slideIn: -0.7 })];
+    expect(mergeBends(blurred)).toEqual(blurred);
+    const bent = [note(0, 0.3, 64, { attack: 0.9 }), note(0.3, 0.5, 65, { attack: 0, slideIn: -1 })];
+    expect(mergeBends(bent)).toMatchObject([{ pitch: 64, bend: 1 }]);
+  });
+
+  it('bends a note that glides up at its end, if it is long enough to hold a bend', () => {
+    expect(mergeBends([note(0, 0.4, 64, { attack: 0.9, slideOut: 1 })])).toMatchObject([{ bend: 1 }]);
+    expect(mergeBends([note(0, 0.12, 64, { attack: 0.9, slideOut: 1 })])[0].bend).toBeUndefined();
   });
 });
 
