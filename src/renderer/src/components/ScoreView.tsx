@@ -326,9 +326,12 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
       setPosition((p) => ({ ...p, totalBars: Math.max(1, score.masterBars.length) }));
     });
     api.renderStarted.on(() => setIsRendering(true));
-    api.renderFinished.on(() => setIsRendering(false));
-    // Note positions are known only once the whole score is laid out.
-    api.postRenderFinished.on(updateHighlight);
+    // Note positions are known only once the whole score is laid out: until then the score is
+    // still rendering (and a note pressed may not be where it is drawn).
+    api.postRenderFinished.on(() => {
+      updateHighlight();
+      setIsRendering(false);
+    });
     api.playerPositionChanged.on((e) => {
       setPosition((prev) =>
         Math.abs(prev.currentMs - e.currentTime) < 120 && prev.endMs === e.endTime
@@ -437,6 +440,8 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
     setError(null);
     api.stop();
     setPlaying([]);
+    // Rendering from now on, not from when alphaTab starts: an edit shows as pending at once.
+    setIsRendering(true);
     loadedTexRef.current = tex;
     api.tex(tex);
   }, [tex]);
@@ -903,7 +908,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
 
       {error && <p role="alert" className="px-4 py-3 text-sm text-destructive">Could not render the score: {error}</p>}
 
-      <div ref={scrollRef} className="relative bg-[#0d0c1b]">
+      <div ref={scrollRef} data-testid="score" aria-busy={isRendering} className="relative bg-[#0d0c1b]">
         {notice && (
           <p
             role="status"

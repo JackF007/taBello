@@ -156,7 +156,9 @@ test('transcribes a video into a playable, exportable score', async () => {
   await expect(page.getByTestId('note-fret')).toHaveText(String(fret + 1));
   // The edited note stays selected in both the notation and the tablature.
   await expect(page.getByTestId('selected-note')).toHaveCount(2);
+  // Where the selected note is drawn, once the score has been laid out again after the edit.
   const heads = async () => {
+    await expect(page.getByTestId('score')).toHaveAttribute('aria-busy', 'false');
     const boxes = await Promise.all((await page.getByTestId('selected-note').all()).map((box) => box.boundingBox()));
     return boxes.map((b) => ({ x: b!.x + b!.width / 2, y: b!.y + b!.height / 2 })).sort((a, b) => a.y - b.y);
   };
