@@ -363,11 +363,13 @@ export function removeHarmonics(notes: NoteEvent[]): NoteEvent[] {
           // the thumb, the fingers coming in after) — an octave played on purpose, or within a
           // chord, rings like the rest.
           // An overtone has no attack of its own, either: one struck clearly weaker than its note's may
-          // be nearly as loud.
+          // be nearly as loud. And in a chord too, one that is gone long before its note (a third of
+          // its time), quieter and struck weaker, did not ring like the rest.
           (note.velocity < base.velocity * 0.6 ||
             ((note.velocity < base.velocity * 0.8 || (note.velocity < base.velocity * 0.9 && (note.onset ?? 1) < (base.onset ?? 0) * 0.8)) &&
               note.duration < base.duration * 0.6 &&
-              !notes.some((other) => other !== note && other !== base && Math.abs(other.start - base.start) < 0.05))),
+              !notes.some((other) => other !== note && other !== base && Math.abs(other.start - base.start) < 0.05)) ||
+            (note.velocity < base.velocity * 0.8 && (note.onset ?? 1) < (base.onset ?? 0) * 0.8 && note.duration < base.duration / 3)),
       ),
   );
 }

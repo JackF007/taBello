@@ -97,6 +97,19 @@ describe('removeHarmonics', () => {
     // Picked as hard as the note under it: an octave played.
     expect(removeHarmonics([string, { ...overtone, onset: 0.84 }])).toHaveLength(2);
   });
+
+  it('drops an overtone in a chord that is gone long before its note, quieter and struck weaker', () => {
+    // A chord high on the neck (G, D, E) and, an octave above the D, its overtone: a 22nd fret.
+    const chord = [
+      { start: 0, duration: 0.9, pitch: 67, velocity: 0.63, onset: 0.85 },
+      { start: 0, duration: 0.8, pitch: 74, velocity: 0.67, onset: 0.92 },
+      { start: 0.01, duration: 0.2, pitch: 64, velocity: 0.44, onset: 0.59 },
+    ];
+    const overtone = { start: 0, duration: 0.14, pitch: 86, velocity: 0.48, onset: 0.66 };
+    expect(removeHarmonics([...chord, overtone])).toEqual(chord);
+    // Ringing on with the chord, it was played.
+    expect(removeHarmonics([...chord, { ...overtone, duration: 0.6 }])).toHaveLength(4);
+  });
 });
 
 describe('dropStrayNotes', () => {

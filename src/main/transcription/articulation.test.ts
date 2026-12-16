@@ -50,9 +50,18 @@ describe('articulation from contours', () => {
 
   it('follows a glide past the end of the note, but not a jump', () => {
     const glide = contours(200, (f) => (f < 90 ? 64 : f < 105 ? 64 + (f - 90) / 3 : 69));
-    expect(followRidge(glide, note, 1)).toBeCloseTo(5, 0);
+    expect(followRidge(glide, note, 1)).toEqual({ to: expect.closeTo(5, 0), stepped: false });
     const jump = contours(200, (f) => (f < 90 ? 64 : 69));
-    expect(followRidge(jump, note, 1)).toBe(0);
+    expect(followRidge(jump, note, 1).to).toBe(0);
+  });
+
+  it('tells a step to the next fret from a glide to it', () => {
+    // A hammer-on a semitone up: the pitch is there from one frame to the next.
+    const step = contours(200, (f) => (f < 92 ? 64 : 65));
+    expect(followRidge(step, note, 1)).toEqual({ to: 0, stepped: true });
+    // A bend of a semitone over about 70 ms.
+    const bend = contours(200, (f) => (f < 90 ? 64 : f < 96 ? 64 + (f - 90) / 6 : 65));
+    expect(followRidge(bend, note, 1)).toEqual({ to: expect.closeTo(1, 0), stepped: false });
   });
 
   it('recognizes a pluck in the audio', () => {
@@ -81,6 +90,13 @@ describe('mergeBends', () => {
     expect(mergeBends(picked)).toHaveLength(2);
     const hammer = [note(0, 0.3, 64, { attack: 0.9 }), note(0.3, 0.3, 66, { attack: 0 })];
     expect(mergeBends(hammer)).toHaveLength(2);
+  });
+
+  it('keeps a slur a semitone up, left by a step, however the next note seems glided into', () => {
+    const slur = [note(0, 0.3, 64, { attack: 0.9, stepOut: true }), note(0.3, 0.5, 65, { attack: 0, slideIn: -0.7 })];
+    expect(mergeBends(slur)).toEqual(slur);
+    const glideUp = [note(0, 0.3, 64, { attack: 0.9, slideOut: 1, stepOut: true })];
+    expect(mergeBends(glideUp)[0].bend).toBeUndefined();
   });
 });
 
@@ -146,6 +162,20 @@ describe('techniques in synthesized recordings', () => {
     const hammer = await detect([{ start: 0.3, duration: 1, pitch: 60, changes: [{ at: 0.4, pitch: 62 }] }]);
     expect(hammer.map((n) => n.pitch)).toEqual([60, 62]);
     expect(hammer[1].attack).toBeLessThan(0.3);
+  });
+
+  it('hears a hammer-on a semitone up as two notes, not a bend', async () => {
+    for (const pitch of [47, 59]) {
+      const slur = await detect([{ start: 0.3, duration: 1.2, pitch, changes: [{ at: 0.4, pitch: pitch + 1 }] }]);
+      expect(slur.map((n) => [n.pitch, n.bend])).toEqual([
+        [pitch, undefined],
+        [pitch + 1, undefined],
+      ]);
+      expect(slur.every((n) => n.stepOut === undefined)).toBe(true);
+    }
+    // A bend of a semitone still is one.
+    const [bend] = await detect([{ start: 0.3, duration: 1.2, pitch: 59, changes: [{ at: 0.3, pitch: 60, glide: 0.1 }] }]);
+    expect(bend).toMatchObject({ pitch: 59, bend: 1 });
   });
 
   it('detects bends, releases and vibrato', async () => {

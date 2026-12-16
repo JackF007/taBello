@@ -24,7 +24,7 @@ export interface FrameNote {
   pitchMidi: number;
 }
 
-export type Articulation = Pick<NoteEvent, 'attack' | 'onset' | 'bend' | 'bendAt' | 'release' | 'slideIn' | 'slideOut' | 'vibrato'>;
+export type Articulation = Pick<NoteEvent, 'attack' | 'onset' | 'bend' | 'bendAt' | 'release' | 'slideIn' | 'slideOut' | 'stepOut' | 'vibrato'>;
 
 export interface ArticulationContext {
   /** Basic Pitch onset activations, per frame and key. */
@@ -117,13 +117,17 @@ export function pitchDeviation(contours: Uint8Array[], note: FrameNote, fine = f
 /**
  * Follows the note's pitch ridge in the contours past its end (or before its start), where Basic
  * Pitch no longer counts it as the same note: a slide or bend moves it continuously to another
- * pitch. Returns where the ridge ends up, in semitones from the note's pitch.
+ * pitch. Returns where the ridge ends up, in semitones from the note's pitch (`to`), and whether it
+ * stepped off the note instead (`stepped`): still on it, then at once (from one frame to the next,
+ * 12 ms) at another pitch, which it holds. That is a finger on another fret, hammered or pulled; a
+ * bend or a slide moves through the pitches between. (`to` is then where it was before the step.)
  */
-export function followRidge(contours: Uint8Array[], note: FrameNote, direction: 1 | -1, fromDeviation = 0): number {
+export function followRidge(contours: Uint8Array[], note: FrameNote, direction: 1 | -1, fromDeviation = 0): { to: number; stepped: boolean } {
   const center = BINS_PER_SEMITONE * (note.pitchMidi - 21);
-  let bin = center + Math.round(fromDeviation * BINS_PER_SEMITONE);
+  const from = center + Math.round(fromDeviation * BINS_PER_SEMITONE);
+  let bin = from;
   let frame = direction === 1 ? note.startFrame + note.durationFrames - 1 : note.startFrame;
-  let farthest = bin;
+  const trail: number[] = [];
   // Only a continuous ridge counts: a jump to another pitch is a new note, not a glide. (A fast
   // slide fades the contour after its first steps, which is still enough to tell it apart.)
   for (let step = 0; step < 16; step++) {
@@ -137,9 +141,20 @@ export function followRidge(contours: Uint8Array[], note: FrameNote, direction: 
     }
     if (best < MIN_CONTOUR * 0.6) break;
     bin = bestBin;
-    if (Math.abs(bin - center) > Math.abs(farthest - center)) farthest = bin;
+    trail.push(bin);
   }
-  return (farthest - center) / BINS_PER_SEMITONE;
+  const farthest = trail.reduce((far, b) => (Math.abs(b - center) > Math.abs(far - center) ? b : far), from);
+  // A step: from where the note was (to a bin), by two bins (⅔ semitone) at least in one frame (three
+  // from where the note was measured to end, which may lag behind a glide already under way), to a
+  // pitch held for the next frames or where the ridge ends up (to a bin).
+  const at = trail.findIndex((b, k) => {
+    const before = k === 0 ? from : trail[k - 1];
+    const held = trail.slice(k, k + 3);
+    const stays = Math.abs(b - farthest) <= 1 || (held.length === 3 && held.every((h) => Math.abs(h - b) <= 1));
+    return Math.abs(before - from) <= 1 && Math.abs(b - before) >= (k === 0 ? 3 : 2) && stays;
+  });
+  if (at >= 0) return { to: ((at === 0 ? from : trail[at - 1]) - center) / BINS_PER_SEMITONE, stepped: true };
+  return { to: (farthest - center) / BINS_PER_SEMITONE, stepped: false };
 }
 
 const median = (values: number[]) => {
@@ -215,10 +230,11 @@ export function analyzeArticulation(note: FrameNote, startSeconds: number, conte
   const raw = pitchDeviation(contours, note);
   const valid = raw.flatMap((v, i) => (v === null ? [] : [{ i, v }]));
   if (valid.length < 6) {
-    const into = followRidge(contours, note, -1);
+    const into = followRidge(contours, note, -1).to;
     const out = followRidge(contours, note, 1);
     if (Math.abs(into) >= MIN_GLIDE) result.slideIn = Number(into.toFixed(1));
-    if (Math.abs(out) >= MIN_GLIDE) result.slideOut = Number(out.toFixed(1));
+    if (Math.abs(out.to) >= MIN_GLIDE) result.slideOut = Number(out.to.toFixed(1));
+    if (out.stepped) result.stepOut = true;
     return result;
   }
   const dev = valid.map((_, k) => median(valid.slice(Math.max(0, k - 1), k + 2).map((p) => p.v)));
@@ -239,12 +255,14 @@ export function analyzeArticulation(note: FrameNote, startSeconds: number, conte
     if (tail <= baseline + rise * 0.4 && reached < dev.length - 3) result.release = true;
   } else {
     // A glide into the note, inside it or just before it.
-    const into = Math.abs(head - body) >= 0.75 ? head - body : followRidge(contours, note, -1, head) - body;
+    const into = Math.abs(head - body) >= 0.75 ? head - body : followRidge(contours, note, -1, head).to - body;
     if (Math.abs(into) >= MIN_GLIDE) result.slideIn = Number(into.toFixed(1));
   }
   if (!result.release) {
-    const out = Math.abs(tail - body) >= 0.75 ? tail - body : followRidge(contours, note, 1, tail) - body;
+    const ridge = Math.abs(tail - body) >= 0.75 ? null : followRidge(contours, note, 1, tail);
+    const out = ridge ? ridge.to - body : tail - body;
     if (Math.abs(out) >= MIN_GLIDE) result.slideOut = Number(out.toFixed(1));
+    if (ridge?.stepped) result.stepOut = true;
   }
 
   // Vibrato, also on a bent note held at its height: measured on the finer pitch.
@@ -269,7 +287,8 @@ export function mergeBends(notes: NoteEvent[]): NoteEvent[] {
   const follows = (next: NoteEvent, previous: NoteEvent) => next.start >= end(previous) - 0.05 && next.start <= end(previous) + 0.15;
 
   for (const note of sorted) {
-    if (removed.has(note) || note.attack === undefined) continue;
+    // A note left by a step to the next one is a slur (hammer-on, pull-off), however it then sounds.
+    if (removed.has(note) || note.attack === undefined || note.stepOut) continue;
     const bent = sorted.find(
       (n) =>
         !removed.has(n) &&
@@ -301,7 +320,7 @@ export function mergeBends(notes: NoteEvent[]): NoteEvent[] {
   // (Not when the higher note is then picked: the glide was only the way into it.)
   const picked = (n: NoteEvent) => (n.attack ?? 0) >= 0.5 || (n.onset ?? 0) >= 0.6;
   for (const note of sorted) {
-    if (removed.has(note) || note.bend || note.slideOut === undefined) continue;
+    if (removed.has(note) || note.bend || note.stepOut || note.slideOut === undefined) continue;
     const up = Math.round(note.slideOut);
     if (note.slideOut < 0.8 || up > 2) continue;
     const next = sorted.find((n) => !removed.has(n) && n.pitch === note.pitch + up && n.start >= end(note) - 0.05 && n.start <= end(note) + 0.6);
@@ -354,5 +373,5 @@ export function hammersFromBends(notes: NoteEvent[]): NoteEvent[] {
       ...(slideOut !== undefined ? { slideOut } : {}),
     });
   }
-  return result.map(({ bendAt: _at, ...note }) => note);
+  return result.map(({ bendAt: _at, stepOut: _step, ...note }) => note);
 }
