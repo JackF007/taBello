@@ -167,7 +167,14 @@ test('transcribes a video into a playable, exportable score', async () => {
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     for (let i = 1; i <= 6; i++) await page.mouse.move(from.x + (dx * i) / 6, from.y + (dy * i) / 6);
-    await expect(page.getByTestId('drag-tip')).toBeVisible();
+    // If the note was not taken, say what was pressed (a drag that does not start is hard to tell apart).
+    const pressed = () =>
+      page.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        const busy = document.querySelector('[data-testid="score"]')?.getAttribute('aria-busy');
+        return `pressed ${el?.tagName ?? 'nothing'} at ${Math.round(x)},${Math.round(y)}; score busy: ${busy}; scrollY ${window.scrollY}; focused: ${document.hasFocus()}`;
+      }, from);
+    await expect(page.getByTestId('drag-tip'), { message: await pressed() }).toBeVisible();
     await expect(page.getByTestId('drag-ghost')).toBeVisible();
     const said = (await page.getByTestId('drag-tip').innerText()).split('\n').map((line) => line.trim());
     await page.mouse.up();

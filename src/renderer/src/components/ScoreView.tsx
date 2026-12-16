@@ -145,6 +145,8 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
   const [source, setSource] = useState<Source>('synth');
   const isOriginal = source === 'original' && media !== null;
   const [isRendering, setIsRendering] = useState(true);
+  /** The score whose notes are laid out (and where they are drawn is known). */
+  const [laidOut, setLaidOut] = useState<string | null>(null);
   const [isPlayerReady, setIsPlayerReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [metronome, setMetronome] = useState(false);
@@ -331,6 +333,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
     api.postRenderFinished.on(() => {
       updateHighlight();
       setIsRendering(false);
+      setLaidOut(loadedTexRef.current);
     });
     api.playerPositionChanged.on((e) => {
       setPosition((prev) =>
@@ -381,6 +384,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
       console.error('alphaTab error', e);
       setError(e.message);
       setIsRendering(false);
+      setLaidOut(loadedTexRef.current);
     });
     apiRef.current = api;
     setError(null);
@@ -440,13 +444,13 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
     setError(null);
     api.stop();
     setPlaying([]);
-    // Rendering from now on, not from when alphaTab starts: an edit shows as pending at once.
-    setIsRendering(true);
     loadedTexRef.current = tex;
     api.tex(tex);
   }, [tex]);
 
   const editable = !!onNoteClick;
+  // Busy from the moment a new score is given (an edit), not only once alphaTab starts on it.
+  const busy = isRendering || laidOut !== tex;
 
   // Plays the selected note, to hear it or an edit (with the transcription's sound only: the
   // original recording cannot play one note).
@@ -908,7 +912,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
 
       {error && <p role="alert" className="px-4 py-3 text-sm text-destructive">Could not render the score: {error}</p>}
 
-      <div ref={scrollRef} data-testid="score" aria-busy={isRendering} className="relative bg-[#0d0c1b]">
+      <div ref={scrollRef} data-testid="score" aria-busy={busy} className="relative bg-[#0d0c1b]">
         {notice && (
           <p
             role="status"
@@ -918,7 +922,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
             {notice}
           </p>
         )}
-        {isRendering && (
+        {busy && (
           <div className="absolute inset-x-0 top-6 z-10 flex justify-center text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 mr-2 animate-spin" /> Rendering score…
           </div>
