@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { INSTRUMENTS } from '../../shared/instruments';
-import { decodeAudio, detectNotes, dropStrayNotes, mergeRetriggeredNotes, PipelineError, removeHarmonics, SAMPLE_RATE } from './pipeline';
+import { decodeAudio, detectNotes, dropShadowNotes, dropStrayNotes, mergeRetriggeredNotes, PipelineError, removeHarmonics, SAMPLE_RATE } from './pipeline';
 
 const require = createRequire(import.meta.url);
 // When running from source, the assets are read straight from node_modules.
@@ -120,6 +120,20 @@ describe('dropStrayNotes', () => {
     // Loud or long enough, a lone note is played.
     expect(dropStrayNotes([{ ...click, velocity: 0.6 }])).toHaveLength(1);
     expect(dropStrayNotes([{ ...click, duration: 0.5 }])).toHaveLength(1);
+  });
+});
+
+describe('dropShadowNotes', () => {
+  const ringing = { start: 1, duration: 2, pitch: 45, velocity: 0.8, onset: 0.9 };
+  it('drops an overtone inferred while a note rings', () => {
+    const overtone = { start: 1.5, duration: 0.5, pitch: 57, velocity: 0.4, onset: 0.3 };
+    expect(dropShadowNotes([ringing, overtone])).toEqual([ringing]);
+  });
+  it('keeps notes played over it', () => {
+    const octave = { start: 1.5, duration: 0.5, pitch: 57, velocity: 0.6, onset: 0.9 };
+    // A quiet step from it, as a melody moves on.
+    const step = { start: 1.4, duration: 0.3, pitch: 47, velocity: 0.3, onset: 0.3 };
+    expect(dropShadowNotes([ringing, octave, step])).toEqual([ringing, octave, step]);
   });
 });
 

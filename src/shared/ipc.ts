@@ -34,6 +34,8 @@ export const IpcChannels = {
   importSeparationModel: 'separation:import',
   deleteSeparationModel: 'separation:delete',
   separationModelChanged: 'separation:changed',
+  transcribeTrack: 'tracks:transcribe',
+  getTrackNotes: 'tracks:get-notes',
   activityUpdate: 'activity:update',
   activityGet: 'activity:get',
   activityChanged: 'activity:changed',
@@ -163,7 +165,10 @@ export interface TranscriptionRequest {
 }
 
 export interface SeparationModelStatus {
+  /** A model that can isolate is installed: the six-part one, or the four-part one of earlier versions. */
   installed: boolean;
+  /** The six-part model (with a guitar and a piano part) is installed. */
+  sixPart: boolean;
   /** Downloading now (TaBello does it by itself at the first start), and how far (0..1). */
   downloading: boolean;
   progress: number | null;
@@ -173,6 +178,31 @@ export interface SeparationModelStatus {
   downloadBytes: number;
   sizeBytes: number;
 }
+
+/** Pitched parts a separation model gives (drums are never kept). */
+export type SeparationPart = 'bass' | 'vocals' | 'guitar' | 'piano' | 'other';
+export const SEPARATION_PARTS: readonly SeparationPart[] = ['guitar', 'bass', 'piano', 'vocals', 'other'];
+
+/**
+ * A track of a project: a part of the recording saved when it was separated (its audio), or the
+ * bowed notes (a violin) taken out of the guitar's.
+ */
+export type TrackId = SeparationPart | 'bowed';
+export const TRACK_IDS: readonly TrackId[] = [...SEPARATION_PARTS, 'bowed'];
+
+export interface TrackInfo {
+  id: TrackId;
+  /** The project's own notes come from this track (the instrument that was isolated). */
+  main?: boolean;
+  /** Its notes are there to read (the others are transcribed when opened). */
+  transcribed: boolean;
+  /** Its audio was saved (stems/<id>.flac), to listen to it alone. */
+  audio: boolean;
+}
+
+/** How the tempo follows the recording. */
+export type TempoMode = 'auto' | 'steady' | 'sections' | 'player';
+export const TEMPO_MODES: readonly TempoMode[] = ['auto', 'steady', 'sections', 'player'];
 
 export const MAX_TRANSPOSE = 12;
 
@@ -193,14 +223,21 @@ export interface ProjectSettings {
   chords: boolean;
   /** Write playing techniques (bends, slides, hammer-ons, vibrato). */
   techniques: boolean;
-  /** Follow tempo changes in the recording (otherwise the tempo is constant). */
-  tempoChanges: boolean;
+  /**
+   * How the tempo follows the recording: one tempo (steady), a tempo per section, beat by beat
+   * (a piece played freely), or chosen from the recording (auto).
+   */
+  tempoMode: TempoMode;
   /** Semitones to move the whole part up or down (to suit a voice, or with a capo: same shapes, higher). */
   transpose: number;
   /** Which part to write: everything, the melody on top (a lead guitar) or the accompaniment under it. */
   part: PartId;
   /** Place the notes where the fretting hand is seen in the video (when there is one). */
   videoHand: boolean;
+  /** The track on screen (absent or null: the project's own notes). */
+  track?: TrackId | null;
+  /** Tracks of other instruments written as guitar tab (otherwise on a staff). */
+  trackTab?: TrackId[];
 }
 
 /** Where the fretting hand was seen on the neck at one moment of a video: its fingertips' frets. */
@@ -257,6 +294,8 @@ export interface ProjectSummary {
   settings: ProjectSettings;
   /** The instrument was isolated from the mix before transcribing. */
   isolated?: boolean;
+  /** The parts of the recording saved when it was separated (projects isolated with this version). */
+  tracks?: TrackInfo[];
 }
 
 /** A metronome heard in the recording: its clicks give the beats, its accents the bars. */
@@ -320,6 +359,11 @@ export function projectMediaUrl(projectId: string): string {
   return `${MEDIA_SCHEME}://project/${encodeURIComponent(projectId)}`;
 }
 
+/** A saved part of a project's recording (see TrackInfo.audio). */
+export function projectStemUrl(projectId: string, part: SeparationPart): string {
+  return `${MEDIA_SCHEME}://project/${encodeURIComponent(projectId)}/stem/${part}`;
+}
+
 export interface TabelloApi {
   getAppInfo(): Promise<AppInfo>;
   /** A newer release found at startup, or null (none, offline, or the check is turned off). */
@@ -366,10 +410,17 @@ export interface TabelloApi {
   /** Prints the score laid out for printing in the page (#score-print) to a PDF document. */
   printScorePdf(): Promise<IpcResult<Uint8Array>>;
   getSeparationModel(): Promise<SeparationModelStatus>;
-  /** Downloads the separation model (about 100 MB), or waits for the download already running. */
+  /**
+   * Transcribes a saved track of the project (its notes are kept apart from the project's own) and
+   * returns the project's tracks.
+   */
+  transcribeTrack(projectId: string, track: TrackId): Promise<IpcResult<TrackInfo[]>>;
+  /** A transcribed track's notes. */
+  getTrackNotes(projectId: string, track: TrackId): Promise<IpcResult<NoteEvent[]>>;
+  /** Downloads the six-part separation model (about 110 MB), or waits for the download already running. */
   downloadSeparationModel(): Promise<IpcResult<SeparationModelStatus>>;
   cancelSeparationModelDownload(): Promise<void>;
-  /** Lets the user pick an htdemucs.onnx file. Resolves to null if the dialog is cancelled. */
+  /** Lets the user pick a model file (htdemucs_6s or htdemucs .onnx). Resolves to null if the dialog is cancelled. */
   importSeparationModel(): Promise<IpcResult<SeparationModelStatus | null>>;
   deleteSeparationModel(): Promise<SeparationModelStatus>;
   /** The model's status whenever it changes (download progress included). Returns an unsubscribe function. */

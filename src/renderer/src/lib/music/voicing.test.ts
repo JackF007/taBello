@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { INSTRUMENTS } from '../../../../shared/instruments';
-import { chordVoicing } from './voicing';
+import { chordVoicing, matchVoicing } from './voicing';
 
 const guitar = INSTRUMENTS.guitar;
 const ukulele = INSTRUMENTS.ukulele;
@@ -47,5 +47,22 @@ describe('chordVoicing', () => {
     expect(shape(chordVoicing({ root: 9, intervals: MINOR, ...uke }))).toBe('2000');
     expect(shape(chordVoicing({ root: 5, intervals: MAJOR, ...uke }))).toBe('2010');
     expect(shape(chordVoicing({ root: 7, intervals: DOM7, ...uke }))).toBe('0212');
+  });
+});
+
+describe('chart shapes in the notes', () => {
+  const standard = guitar.tunings[0].strings;
+  const pitches = (frets: (number | null)[]) => frets.flatMap((f, s) => (f === null ? [] : [standard[s] + f]));
+  it('recognises open and barre shapes, even with a string missed', () => {
+    expect(matchVoicing(pitches([null, 0, 2, 2, 1, 0]), standard, 22)?.name).toBe('open Am');
+    expect(matchVoicing(pitches([1, 3, 3, 2, 1, 1]), standard, 22)?.name).toBe('open F');
+    // B on the 7th fret (E shape).
+    expect(matchVoicing(pitches([7, 9, 9, 8, 7, 7]), standard, 22)).toEqual({ name: 'barre at 7', frets: [7, 9, 9, 8, 7, 7] });
+    // C over G: the open C shape with the low G (3rd fret, 6th string) is not a chart shape here.
+    expect(matchVoicing(pitches([3, 3, 2, 0, 1, 0]), standard, 22)).toBeNull();
+  });
+  it('needs three notes and standard tuning', () => {
+    expect(matchVoicing([45, 52], standard, 22)).toBeNull();
+    expect(matchVoicing(pitches([null, 0, 2, 2, 1, 0]), guitar.tunings[1].strings, 22)).toBeNull();
   });
 });

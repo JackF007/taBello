@@ -1,7 +1,8 @@
 // Source separation with Hybrid Transformer Demucs (htdemucs, Meta) running on ONNX Runtime's
 // WebAssembly backend. Adapted from demucs-js by Kevin Gibbons (MIT): the model takes 7.8 s stereo
 // chunks at 44.1 kHz plus their spectrogram, and returns per-source spectrogram masks and waveforms.
-// Only the requested source is reconstructed, mixed down to mono.
+// Only the parts asked for are rebuilt (never the drums), each mixed down to mono. Both the
+// four-part export of demucs-js and the six-part htdemucs_6s export of unblend are read.
 import * as ort from 'onnxruntime-web';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
@@ -16,7 +17,7 @@ export type DemucsSource = (typeof DEMUCS_SOURCES)[number];
 const SEGMENT = Math.floor(7.8 * DEMUCS_SAMPLE_RATE);
 
 export interface SeparateOptions {
-  /** Path of htdemucs.onnx. */
+  /** Path of the model (htdemucs_6s.onnx or htdemucs.onnx). */
   modelPath: string;
   /** Folder with ONNX Runtime's `ort-wasm-simd-threaded.{mjs,wasm}`. */
   wasmDir: string;
@@ -67,17 +68,40 @@ function sourceMask(outX: Tensor, source: number): ComplexTensor {
   return { real: { data: real, shape }, imag: { data: imag, shape } };
 }
 
+/** Receives each part's separated audio in order, a stretch at a time, as soon as it is final. */
+export type PartSink = (part: DemucsSource, samples: Float32Array) => void | Promise<void>;
+
 /**
- * Separates one source from a stereo 44.1 kHz recording and returns it as mono 44.1 kHz.
+ * The two input/output layouts of htdemucs exports. demucs-js (four parts): the mix and its
+ * spectrogram with real and imaginary parts interleaved per channel, out as one spectrogram mask
+ * tensor and one waveform tensor. unblend (six parts): `spec_real`, `spec_imag` and `audio`, out as
+ * `out_spec_real`, `out_spec_imag` and `out_wave`.
+ */
+type Layout = 'interleaved' | 'split';
+
+/** The masks of one source from separate real and imaginary outputs [1, sources, channels, freq, time]. */
+function splitSourceMask(real: Tensor, imag: Tensor, source: number): ComplexTensor {
+  const [, , channels, freq, time] = real.shape;
+  const size = channels * freq * time;
+  const shape = [1, 1, channels, freq, time];
+  return {
+    real: { data: real.data.slice(source * size, (source + 1) * size), shape },
+    imag: { data: imag.data.slice(source * size, (source + 1) * size), shape },
+  };
+}
+
+/**
+ * Separates parts from a stereo 44.1 kHz recording, each mixed down to mono 44.1 kHz. The model
+ * computes every part of a chunk in one run, so asking for more parts costs only their rebuilding.
+ * Chunks overlap and are cross-faded: once a chunk is added, the audio before the next chunk's
+ * start is final and goes to `sink`, so memory holds one chunk per part, not whole parts.
  * Takes roughly 1–2 × the recording's duration on a recent CPU.
  */
-export async function separateSource(left: Float32Array, right: Float32Array, source: DemucsSource, options: SeparateOptions): Promise<Float32Array> {
+export async function separateParts(left: Float32Array, right: Float32Array, parts: readonly DemucsSource[], options: SeparateOptions, sink: PartSink): Promise<void> {
   configureRuntime(options.wasmDir, options.threads);
   const session = await ort.InferenceSession.create(options.modelPath, { executionProviders: ['wasm'] });
   try {
-    const [mixName, specName] = session.inputNames;
-    const [freqName, timeName] = session.outputNames;
-    const sourceIndex = DEMUCS_SOURCES.indexOf(source);
+    const layout: Layout = session.inputNames.includes('spec_real') ? 'split' : 'interleaved';
     const length = left.length;
     const overlap = Math.min(0.75, Math.max(0, options.overlap ?? 0.25));
     const stride = Math.max(1, Math.floor((1 - overlap) * SEGMENT));
@@ -88,50 +112,94 @@ export async function separateSource(left: Float32Array, right: Float32Array, so
     const peak = weight.reduce((max, w) => Math.max(max, w), 0);
     for (let i = 0; i < SEGMENT; i++) weight[i] /= peak;
 
-    const out = new Float32Array(length);
-    const weights = new Float32Array(length);
+    // The audio not yet final, from `base` on: at most one chunk.
+    const pending = parts.map(() => new Float32Array(SEGMENT));
+    const weights = new Float32Array(SEGMENT);
+    let base = 0;
     const total = Math.ceil(length / stride);
     for (let chunk = 0, offset = 0; offset < length; chunk++, offset += stride) {
       if (options.signal?.aborted) throw new PipelineError('cancelled', 'Transcription cancelled.');
       const chunkLength = Math.min(SEGMENT, length - offset);
       const mix = paddedChunk(left, right, offset, chunkLength, SEGMENT);
       const z = spec(mix);
-      const magspec = magnitude(z);
-      const mixTensor = new ort.Tensor('float32', mix.data as Float32Array, mix.shape as number[]);
-      const specTensor = new ort.Tensor('float32', magspec.data as Float32Array, magspec.shape as number[]);
+      const owned: ort.Tensor[] = [];
+      const tensor = (data: Float32Array, shape: readonly number[]) => {
+        const t = new ort.Tensor('float32', data, shape as number[]);
+        owned.push(t);
+        return t;
+      };
       let results: ort.InferenceSession.OnnxValueMapType | undefined;
       try {
-        results = await session.run({ [mixName]: mixTensor, [specName]: specTensor });
-        const outX = results[freqName];
-        const outXt = results[timeName];
-        // Support 6-stem models automatically when loaded; fall back from 'guitar' to 'other' on 4-stem models.
-        const stemCount = outXt.dims[1] ?? 4;
-        const resolvedIndex = sourceIndex < stemCount ? sourceIndex : DEMUCS_SOURCES.indexOf('other');
-        // Spectrogram branch (inverse STFT of the masked spectrum) + waveform branch, for one source.
-        const fromSpec = ispec(sourceMask({ data: outX.data as Float32Array, shape: outX.dims }, resolvedIndex), SEGMENT);
-        const wave = outXt.data as Float32Array;
-        const waveBase = resolvedIndex * 2 * SEGMENT;
-        const trim = Math.floor((SEGMENT - chunkLength) / 2);
-        for (let t = 0; t < chunkLength; t++) {
-          const i = trim + t;
-          const sample = (wave[waveBase + i] + wave[waveBase + SEGMENT + i] + fromSpec.data[i] + fromSpec.data[SEGMENT + i]) / 2;
-          out[offset + t] += weight[t] * sample;
-          weights[offset + t] += weight[t];
+        if (layout === 'split') {
+          results = await session.run({ spec_real: tensor(z.real.data, z.real.shape), spec_imag: tensor(z.imag.data, z.imag.shape), audio: tensor(mix.data, mix.shape) });
+        } else {
+          const [mixName, specName] = session.inputNames;
+          const magspec = magnitude(z);
+          results = await session.run({ [mixName]: tensor(mix.data, mix.shape), [specName]: tensor(magspec.data, magspec.shape) });
         }
+        const wave = layout === 'split' ? results.out_wave : results[session.outputNames[1]];
+        const stemCount = wave.dims[1] ?? 4;
+        const trim = Math.floor((SEGMENT - chunkLength) / 2);
+        const at = offset - base;
+        for (let t = 0; t < chunkLength; t++) weights[at + t] += weight[t];
+        parts.forEach((part, k) => {
+          // A four-part model has no guitar or piano: they are in "other".
+          const sourceIndex = DEMUCS_SOURCES.indexOf(part);
+          const index = sourceIndex < stemCount ? sourceIndex : DEMUCS_SOURCES.indexOf('other');
+          const mask =
+            layout === 'split'
+              ? splitSourceMask(
+                  { data: results!.out_spec_real.data as Float32Array, shape: results!.out_spec_real.dims },
+                  { data: results!.out_spec_imag.data as Float32Array, shape: results!.out_spec_imag.dims },
+                  index,
+                )
+              : sourceMask({ data: results![session.outputNames[0]].data as Float32Array, shape: results![session.outputNames[0]].dims }, index);
+          // Spectrogram branch (inverse STFT of the masked spectrum) + waveform branch, for one source.
+          const fromSpec = ispec(mask, SEGMENT);
+          const samples = wave.data as Float32Array;
+          const waveBase = index * 2 * SEGMENT;
+          const out = pending[k];
+          for (let t = 0; t < chunkLength; t++) {
+            const i = trim + t;
+            const sample = (samples[waveBase + i] + samples[waveBase + SEGMENT + i] + fromSpec.data[i] + fromSpec.data[SEGMENT + i]) / 2;
+            out[at + t] += weight[t] * sample;
+          }
+        });
       } finally {
-        mixTensor.dispose();
-        specTensor.dispose();
+        for (const t of owned) t.dispose();
         if (results) {
-          for (const tensor of Object.values(results)) tensor.dispose();
+          for (const t of Object.values(results)) t.dispose();
         }
       }
+      // Final up to where the next chunk starts (or the end).
+      const finalEnd = Math.min(length, offset + stride);
+      const ready = finalEnd - base;
+      for (let k = 0; k < parts.length; k++) {
+        const stretch = new Float32Array(ready);
+        for (let i = 0; i < ready; i++) stretch[i] = weights[i] > 0 ? pending[k][i] / weights[i] : 0;
+        await sink(parts[k], stretch);
+        pending[k].copyWithin(0, ready);
+        pending[k].fill(0, SEGMENT - ready);
+      }
+      weights.copyWithin(0, ready);
+      weights.fill(0, SEGMENT - ready);
+      base = finalEnd;
       options.onProgress?.(Math.min(1, (chunk + 1) / total));
     }
-    for (let i = 0; i < length; i++) if (weights[i] > 0) out[i] /= weights[i];
-    return out;
   } finally {
     await session.release();
   }
+}
+
+/** Separates one source from a stereo 44.1 kHz recording and returns it as mono 44.1 kHz. */
+export async function separateSource(left: Float32Array, right: Float32Array, source: DemucsSource, options: SeparateOptions): Promise<Float32Array> {
+  const out = new Float32Array(left.length);
+  let at = 0;
+  await separateParts(left, right, [source], options, (_part, samples) => {
+    out.set(samples, at);
+    at += samples.length;
+  });
+  return out;
 }
 
 /**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NoteEvent } from '../../../../shared/ipc';
-import { melodyNotes, partNotes } from './parts';
+import { hasParts, melodyNotes, partNotes } from './parts';
 
 const note = (start: number, pitch: number, duration = 0.3, velocity = 0.6): NoteEvent => ({ start, duration, pitch, velocity });
 
@@ -35,5 +35,13 @@ describe('melody and accompaniment', () => {
     const accompaniment = partNotes(notes, 'accompaniment');
     expect(melody.notes.length + accompaniment.notes.length).toBe(notes.length);
     melody.notes.forEach((n, k) => expect(notes[melody.sources[k]]).toBe(n));
+  });
+
+  it('offers parts only when there are two', () => {
+    expect(hasParts(notes)).toBe(true);
+    // A single line, one note at a time.
+    const line = Array.from({ length: 32 }, (_, i) => note(i * 0.25, [60, 62, 64, 65, 67, 65, 64, 62][i % 8], 0.2));
+    expect(hasParts(line)).toBe(false);
+    expect(hasParts([])).toBe(false);
   });
 });

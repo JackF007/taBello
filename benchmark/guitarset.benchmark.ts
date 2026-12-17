@@ -42,7 +42,11 @@ describe.skipIf(!root)('GuitarSet benchmark', () => {
       }
       const result = await benchmarkTrack({ jamsPath: path.join(annotations, track), audioPath, ffmpegPath: ffmpegPath!, assets, sensitivity });
       results.push(result);
-      console.log(`${result.track}: F1 ${percent(result.f1)}, strings ${percent(result.stringAccuracy)}`);
+      console.log(
+        `${result.track}: F1 ${percent(result.f1)}, with offsets ${percent(result.offsetF1)}, fragmentation ${result.fragmentation.toFixed(2)}, ` +
+          `rhythm ${(result.rhythmError * 1000).toFixed(0)} ms, strings ${percent(result.stringAccuracy)}` +
+          (result.chordAccuracy === null ? '' : `, chords ${percent(result.chordAccuracy)}`),
+      );
     }
     expect(results.length).toBeGreaterThan(0);
 
@@ -53,7 +57,12 @@ describe.skipIf(!root)('GuitarSet benchmark', () => {
       'note F1': percent(summary.f1),
       'string accuracy (pipeline)': percent(summary.stringAccuracy),
       'string accuracy (fingering only)': percent(summary.fingeringAccuracy),
+      'note F1 with offsets': percent(summary.offsetF1),
+      'fragmentation (notes per note)': summary.fragmentation.toFixed(3),
+      'rhythm error (median ms)': (summary.rhythmError * 1000).toFixed(1),
+      'chord accuracy (comp)': summary.chordAccuracy === null ? '—' : percent(summary.chordAccuracy),
     });
+    console.table(summary.unmatched);
     const out = path.join(import.meta.dirname, 'results');
     await mkdir(out, { recursive: true });
     const file = path.join(out, `guitarset-${sensitivity}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);

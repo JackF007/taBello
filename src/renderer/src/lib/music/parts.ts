@@ -137,3 +137,17 @@ export function partNotes(notes: NoteEvent[], part: PartId): { notes: NoteEvent[
   const sources = notes.map((_, i) => i).filter((i) => melody[i] === (part === 'melody'));
   return { notes: sources.map((i) => notes[i]), sources };
 }
+
+/** Below this share of the notes, a "part" is a few notes of the other one taken aside. */
+const MIN_PART_SHARE = 0.15;
+
+/**
+ * Whether the notes hold two parts to choose between: a melody, and an accompaniment under it, each
+ * with a fair share of the notes. A single line (or chords alone) has none to write apart.
+ */
+export function hasParts(notes: NoteEvent[]): boolean {
+  if (notes.length < 8) return false;
+  const melody = melodyNotes(notes).filter(Boolean).length;
+  const share = melody / notes.length;
+  return share >= MIN_PART_SHARE && 1 - share >= MIN_PART_SHARE;
+}

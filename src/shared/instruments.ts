@@ -104,3 +104,36 @@ export function getTuning(instrument: InstrumentId, tuningId: string): Tuning {
   const { tunings } = INSTRUMENTS[instrument];
   return tunings.find((t) => t.id === tuningId) ?? tunings[0];
 }
+
+/** A part of a separated recording, or the bowed notes taken out of the guitar's (see ipc.ts TrackId). */
+type PartName = 'bass' | 'vocals' | 'guitar' | 'piano' | 'other' | 'bowed';
+
+/** Frequency window for detecting the notes of a part of a separated recording. */
+export const PART_RANGES: Record<PartName, { minHz: number; maxHz: number }> = {
+  guitar: { minHz: INSTRUMENTS.guitar.minHz, maxHz: INSTRUMENTS.guitar.maxHz },
+  bass: { minHz: INSTRUMENTS.bass.minHz, maxHz: INSTRUMENTS.bass.maxHz },
+  piano: { minHz: 60, maxHz: 2100 },
+  vocals: { minHz: 60, maxHz: 2100 },
+  other: { minHz: 60, maxHz: 2100 },
+  bowed: { minHz: 190, maxHz: 2100 },
+};
+
+/** How a part is written by default: as the fretted instrument it is, or on a staff. */
+export const PART_WRITTEN_AS: Record<PartName, InstrumentId | 'staff'> = {
+  guitar: 'guitar',
+  bass: 'bass',
+  piano: 'staff',
+  vocals: 'staff',
+  other: 'staff',
+  bowed: 'staff',
+};
+
+/** Names of the parts, as shown. */
+export const PART_NAMES: Record<PartName, string> = {
+  guitar: 'Guitar',
+  bass: 'Bass',
+  piano: 'Piano',
+  vocals: 'Vocals',
+  other: 'Other instruments',
+  bowed: 'Bowed (violin)',
+};

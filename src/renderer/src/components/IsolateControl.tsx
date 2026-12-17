@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Download, FolderOpen, Info, Layers, Loader2, RotateCw, Trash2 } from 'lucide-react';
+import { ArrowUpCircle, Download, FolderOpen, Info, Layers, Loader2, RotateCw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Progress } from '@/components/ui/progress';
@@ -39,7 +39,7 @@ const IsolateControl = ({ instrumentName, checked, onCheckedChange, disabled }: 
     if (status.installed) {
       setDialogOpen(false);
       onCheckedChange(true);
-      toast({ title: 'Separation model installed', description: 'Instruments can now be isolated from band recordings.' });
+      toast({ title: 'Separation model installed', description: 'Band recordings can now be split into six parts: guitar, bass, piano, vocals, drums and the rest.' });
     }
   };
 
@@ -97,16 +97,36 @@ const IsolateControl = ({ instrumentName, checked, onCheckedChange, disabled }: 
             <TooltipTrigger asChild>
               <span tabIndex={0} className="inline-flex cursor-help items-center gap-1.5 rounded-full border px-2.5 py-1" data-testid="model-info">
                 <Layers className="h-3.5 w-3.5 text-gh-yellow" /> Demucs, the AI that isolates instruments
+                {!model.sixPart && ' (4 parts)'}
                 <Info className="h-3.5 w-3.5" />
               </span>
             </TooltipTrigger>
             <TooltipContent className="max-w-xs text-sm leading-snug">
-              Demucs (by Meta) is the AI model behind <em>Isolate</em>: it splits a band recording into drums, bass, vocals and the
-              rest, so the instrument you chose is transcribed alone. It runs on your computer and takes{' '}
-              {formatMegabytes(model.sizeBytes)}. Removing it frees that space; your tabs stay, only <em>Isolate</em> stops until you
-              download it again.
+              {model.sixPart ? (
+                <>
+                  Demucs (by Meta) is the AI model behind <em>Isolate</em>: it splits a band recording into six parts (guitar, bass, piano,
+                  vocals, drums and the rest), so the instrument you chose is transcribed alone. The other parts are kept with the tab,
+                  to listen to or transcribe later. A violin playing with a guitar ends up in the guitar's part: TaBello tells its bowed
+                  notes apart, as a track of their own.
+                </>
+              ) : (
+                <>
+                  This is the four-part Demucs of earlier versions (drums, bass, vocals and the rest): guitars are isolated with everything
+                  else that is not drums, bass or voice. The six-part model has a part for the guitar and one for the piano.
+                </>
+              )}{' '}
+              It runs on your computer and takes {formatMegabytes(model.sizeBytes)}. Removing it frees that space; your tabs stay, only{' '}
+              <em>Isolate</em> stops until you download it again.
             </TooltipContent>
           </Tooltip>
+          {!model.sixPart && download === null && (
+            <Button variant="ghost" size="sm" className="text-gh-yellow" onClick={() => setDialogOpen(true)} disabled={disabled}>
+              <ArrowUpCircle className="h-3.5 w-3.5 mr-1" /> Get the six-part model
+            </Button>
+          )}
+          {!model.sixPart && download !== null && (
+            <span aria-live="polite">Downloading the six-part model… {Math.round(download * 100)}%</span>
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -148,9 +168,9 @@ const IsolateControl = ({ instrumentName, checked, onCheckedChange, disabled }: 
               <Layers className="h-5 w-5 text-gh-yellow" /> Download the separation model
             </DialogTitle>
             <DialogDescription>
-              To isolate an instrument from a mix, TaBello uses Demucs (Hybrid Transformer Demucs by Meta), which runs on your
-              computer like everything else. Its model is downloaded once ({model && formatMegabytes(model.downloadBytes)}, {model && formatMegabytes(model.sizeBytes)} on
-              disk) and checked before use.
+              To isolate an instrument from a mix, TaBello uses Demucs (Hybrid Transformer Demucs by Meta, six parts: guitar, bass,
+              piano, vocals, drums and the rest), which runs on your computer like everything else. Its model is downloaded once from
+              Hugging Face ({model && formatMegabytes(model.downloadBytes)}) and checked before use.
             </DialogDescription>
           </DialogHeader>
           <p className="text-xs text-muted-foreground">

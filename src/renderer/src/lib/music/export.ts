@@ -320,7 +320,11 @@ export function tempoMarks(arrangement: Arrangement): TempoMark[] {
 }
 
 /** Renders an arrangement as alphaTex: standard notation plus tablature, one track. */
-export function toAlphaTex(arrangement: Arrangement, header: ScoreHeader & { staffMode?: 'both' | 'tabs' | 'score' }): string {
+export function toAlphaTex(
+  arrangement: Arrangement,
+  // staffOnly: another instrument's part written on a staff alone, at pitch (no tab, no diagrams).
+  header: ScoreHeader & { staffMode?: 'both' | 'tabs' | 'score'; staffOnly?: boolean },
+): string {
   const { instrument, key, capo = 0 } = header;
   const { meter } = arrangement;
   const stringCount = header.tuning.length;
@@ -331,14 +335,15 @@ export function toAlphaTex(arrangement: Arrangement, header: ScoreHeader & { sta
       : chordLabels(arrangement, header.tuning, Math.max(1, instrument.frets - capo), capo, makeFlats(key, capo), withBass);
   // One diagram per chord name: the first voicing used (omitted on bass where 4-string chord boxes are muddy).
   const diagrams = new Map<string, ChordLabel>();
-  if (instrument.id !== 'bass') {
+  if (instrument.id !== 'bass' && !header.staffOnly) {
     for (const label of labels.flat()) if (label && !diagrams.has(label.name)) diagrams.set(label.name, label);
   }
 
   const [initial, ...changes] = tempoMarks(arrangement);
   const tempoAt = new Map(changes.map((mark) => [mark.bar, mark]));
-  const staffDirective =
-    header.staffMode === 'tabs' ? '\\staff {tabs}' : header.staffMode === 'score' ? '\\staff {score}' : '\\staff {score tabs}';
+  const staffDirective = header.staffOnly
+    ? '\\staff {score}'
+    : header.staffMode === 'tabs' ? '\\staff {tabs}' : header.staffMode === 'score' ? '\\staff {score}' : '\\staff {score tabs}';
   const lines = [
     `\\title ${quote(header.title)}`,
     // alphaTab counts the tempo in quarter notes.
@@ -352,7 +357,7 @@ export function toAlphaTex(arrangement: Arrangement, header: ScoreHeader & { sta
     ...(instrument.id === 'bass' ? ['\\clef F4'] : []),
     // Guitar and bass are written an octave above how they sound (alphaTab's default for them);
     // ukulele music is written at pitch.
-    ...(instrument.id === 'ukulele' ? ['\\displaytranspose 0'] : []),
+    ...(instrument.id === 'ukulele' || header.staffOnly ? ['\\displaytranspose 0'] : []),
     `\\ts ${meter.numerator} ${meter.denominator}`,
     `\\ks ${key.alphaTex}`,
     // A chord with no playable shape keeps its name above the staff, without an empty diagram.

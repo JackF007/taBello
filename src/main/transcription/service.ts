@@ -2,7 +2,7 @@ import { app, utilityProcess, type UtilityProcess } from 'electron';
 import ffmpegStatic from 'ffmpeg-static';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import type { ClickTrack, IpcResult, NoteEvent, Sensitivity, TranscriptionProgress } from '../../shared/ipc';
+import type { ClickTrack, IpcResult, NoteEvent, SeparationPart, Sensitivity, TranscriptionProgress } from '../../shared/ipc';
 import type { InstrumentId } from '../../shared/instruments';
 import { log } from '../log';
 import type { MainToWorkerMessage, WorkerMessage, WorkerRequest } from './messages';
@@ -15,6 +15,16 @@ export interface TranscriptionOutput {
   notes: NoteEvent[];
   durationSeconds: number;
   metronome?: ClickTrack;
+  /** Parts saved in the separation's stems folder. */
+  stems?: SeparationPart[];
+  /** Bowed notes (a violin) taken out of `notes`. */
+  bowed?: NoteEvent[];
+}
+
+/** Detection options beyond the instrument's defaults. */
+export interface DetectionOptions {
+  range?: { minHz: number; maxHz: number };
+  splitBowed?: boolean;
 }
 
 interface ActiveJob {
@@ -51,6 +61,7 @@ export function transcribe(
   sensitivity: Sensitivity,
   onProgress: (progress: TranscriptionProgress) => void,
   separation?: SeparationJob,
+  detection: DetectionOptions = {},
 ): Promise<IpcResult<TranscriptionOutput>> {
   if (active) {
     return Promise.resolve({ ok: false, error: { code: 'busy', message: 'Another transcription is already running.' } });
@@ -96,7 +107,17 @@ export function transcribe(
 
     child.on('message', (message: WorkerMessage) => {
       if (message.type === 'progress') onProgress(message.progress);
-      else if (message.type === 'result') finish({ ok: true, value: { notes: message.notes, durationSeconds: message.durationSeconds, ...(message.metronome ? { metronome: message.metronome } : {}) } });
+      else if (message.type === 'result')
+        finish({
+          ok: true,
+          value: {
+            notes: message.notes,
+            durationSeconds: message.durationSeconds,
+            ...(message.metronome ? { metronome: message.metronome } : {}),
+            ...(message.stems ? { stems: message.stems as SeparationPart[] } : {}),
+            ...(message.bowed ? { bowed: message.bowed } : {}),
+          },
+        });
       else finish({ ok: false, error: { code: message.code, message: message.message } });
     });
 
@@ -111,7 +132,7 @@ export function transcribe(
     });
 
     onProgress({ stage: 'starting', fraction: 0 });
-    const request: WorkerRequest = { inputPath, ffmpegPath: binary, instrument, sensitivity, separation };
+    const request: WorkerRequest = { inputPath, ffmpegPath: binary, instrument, sensitivity, separation, ...detection };
     child.once('spawn', () => child.postMessage({ type: 'start', request } satisfies MainToWorkerMessage));
   });
 }

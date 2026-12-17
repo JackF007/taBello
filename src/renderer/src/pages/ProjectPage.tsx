@@ -4,7 +4,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, Check, ChevronDown, Download, History, Keyboard, Loader2, Minus, Pencil, Plus, PlusCircle, Redo2, Sparkles, Timer, Trash2, Undo2, X } from 'lucide-react';
 import InstrumentIcon from '@/components/InstrumentIcon';
 import NoteValueIcon from '@/components/NoteValueIcon';
-import ScoreView, { type NoteDrag } from '@/components/ScoreView';
+import ScoreView, { type NoteDrag, type PlaybackSource } from '@/components/ScoreView';
+import { TrackList, TrackScore } from '@/components/TrackList';
+import { useStemAudio } from '@/lib/stemAudio';
 import Tour, { type TourStep } from '@/components/Tour';
 import SwitchPartDialog from '@/components/SwitchPartDialog';
 import {
@@ -25,6 +27,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -41,15 +45,29 @@ import { arrange, detectCapo, detectTuning, handAgreement, isReentrantTuning, me
 import { matchesValue, noteSpan, tickTime, valueChoices } from '@/lib/music/length';
 import { allNoteLocations, applyEdit, findNote, insertNote, locateSource, otherPositions, staffStep, type NoteEdit, type NoteLocation } from '@/lib/music/edit';
 import { toAlphaTex, toMidi } from '@/lib/music/export';
-import { partNotes } from '@/lib/music/parts';
+import { hasParts, partNotes } from '@/lib/music/parts';
 import { toGuitarPro } from '@/lib/music/guitarPro';
-import { anchorBeat, beatGrid, clickBarPhase, clickGrid, constantGrid, detectTempoChanges } from '@/lib/music/tempo';
+import { anchorBeat, beatGrid, chooseTempoMode, clickBarPhase, clickGrid, constantGrid, detectTempoChanges, followPlayer } from '@/lib/music/tempo';
 import { alphaTexPitch, detectKey, detectMeter, estimateTempo, makeKey } from '@/lib/music/theory';
 import { isOverlayOpen } from '@/lib/overlay';
 import { scoreToPdf } from '@/lib/printScore';
 import { evaluateVideoTab } from '@/lib/music/videoTab';
 import { useTour } from '@/lib/useTour';
-import { MAX_TRANSPOSE, projectMediaUrl, type ClickTrack, type PartId, type ExportFormat, type HandVision, type NoteEvent, type Project, type ProjectSettings } from '../../../shared/ipc';
+import {
+  MAX_TRANSPOSE,
+  projectMediaUrl,
+  type ClickTrack,
+  type PartId,
+  type ExportFormat,
+  type HandVision,
+  type NoteEvent,
+  type Project,
+  type ProjectSettings,
+  type TempoMode,
+  type TrackId,
+  type TrackInfo,
+  type TranscriptionProgress,
+} from '../../../shared/ipc';
 import { assessNotes } from '../../../shared/music-signal';
 import { getTuning, INSTRUMENTS, MAX_CAPO, samePart, type InstrumentId } from '../../../shared/instruments';
 import { METERS, type MeterId } from '../../../shared/meters';
@@ -188,6 +206,13 @@ const handTitle = (vision: HandVision, duration: number) => {
     "Watched on your computer by MediaPipe's hand model."
   );
 };
+const TEMPO_MODE_NAMES: Record<Exclude<TempoMode, 'auto'>, string> = { steady: 'steady', sections: 'by section', player: 'following the player' };
+const TEMPO_MODE_CHOICES: { mode: TempoMode; label: string; hint: string }[] = [
+  { mode: 'auto', label: 'Auto', hint: 'Chosen from the recording: by section, or following the player when the beat stretches and pushes often' },
+  { mode: 'steady', label: 'Steady', hint: 'One tempo for the whole piece' },
+  { mode: 'sections', label: 'By section', hint: 'A tempo that holds over a few bars and changes where the music speeds up or slows down' },
+  { mode: 'player', label: 'Follow the player', hint: 'Beat by beat: for a piece played freely (rubato), so the bars stay with what is heard' },
+];
 const STRING_NAMES = ['1st', '2nd', '3rd', '4th', '5th', '6th'];
 /** Name of a string, given its index in the tuning's physical order (lowest first). */
 const stringName = (string: number, count: number) => STRING_NAMES[count - 1 - string] ?? `${count - string}th`;
@@ -226,6 +251,11 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   const [isolateAgain, setIsolateAgain] = useState(false);
   const [media, setMedia] = useState<HTMLMediaElement | null>(null);
   const [mediaError, setMediaError] = useState(false);
+  // The parts saved when the recording was separated, and the one being transcribed.
+  const [tracks, setTracks] = useState<TrackInfo[]>(project.tracks ?? []);
+  const [transcribingTrack, setTranscribingTrack] = useState<{ id: TrackId; fraction: number } | null>(null);
+  /** What the player sounds: the transcription, the recording or the part alone. */
+  const [playSource, setPlaySource] = useState<PlaybackSource>('synth');
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const saveTimer = useRef<number>();
@@ -255,11 +285,17 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   const steadyMeter = useMemo(() => detectMeter(detectionNotes, activeTempoEstimate), [detectionNotes, activeTempoEstimate]);
   // The metronome's beats, unless a tempo was chosen by hand.
   const metronomeBeats = clicks && settings.tempo === null ? clicks : null;
-  // Tempo changes are tracked around the chosen tempo, so ½× and 2× still apply.
-  const tempoChanges = useMemo(
-    () => (settings.tempoChanges && !metronomeBeats && detectionNotes.length > 0 ? detectTempoChanges(detectionNotes, bpm) : null),
-    [settings.tempoChanges, metronomeBeats, detectionNotes, bpm],
+  // How the tempo follows the recording; "auto" chooses between sections and beat by beat.
+  const autoTempoMode = useMemo(
+    () => (settings.tempoMode === 'auto' && !metronomeBeats && detectionNotes.length > 0 ? chooseTempoMode(detectionNotes, bpm) : 'sections'),
+    [settings.tempoMode, metronomeBeats, detectionNotes, bpm],
   );
+  const tempoMode: Exclude<TempoMode, 'auto'> = settings.tempoMode === 'auto' ? autoTempoMode : settings.tempoMode;
+  // Tempo changes are tracked around the chosen tempo, so ½× and 2× still apply.
+  const tempoChanges = useMemo(() => {
+    if (tempoMode === 'steady' || metronomeBeats || detectionNotes.length === 0) return null;
+    return tempoMode === 'player' ? followPlayer(detectionNotes, bpm) : detectTempoChanges(detectionNotes, bpm);
+  }, [tempoMode, metronomeBeats, detectionNotes, bpm]);
   const beats = metronomeBeats ? metronomeBeats.beats : tempoChanges?.variable ? tempoChanges.beats : undefined;
   const detectedMeter = useMemo(() => {
     const heard = beats ? detectMeter(detectionNotes, activeTempoEstimate, beats) : steadyMeter;
@@ -314,7 +350,10 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   const shift = (list: NoteEvent[], semitones: number) => (semitones ? list.map((n) => ({ ...n, pitch: n.pitch + semitones })) : list);
   const sounding = useMemo(() => shift(notes, transpose), [notes, transpose]);
   // The part written: everything, the melody on top or the accompaniment (sources: their indices).
-  const part = useMemo(() => partNotes(sounding, settings.part), [sounding, settings.part]);
+  // Melody and accompaniment are offered when the notes hold both (not for a single line).
+  const twoParts = useMemo(() => hasParts(detectionNotes), [detectionNotes]);
+  const partId: PartId = twoParts ? settings.part : 'all';
+  const part = useMemo(() => partNotes(sounding, partId), [sounding, partId]);
   const detectionSounding = useMemo(() => shift(detectionNotes, transpose), [detectionNotes, transpose]);
   const shownKey = useMemo(() => (transpose ? makeKey((((key.tonic + transpose) % 12) + 12) % 12, key.mode) : key), [key, transpose]);
   const detectedCapo = useMemo(
@@ -409,6 +448,35 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   }, []);
 
   // The neck under the player: as many frets as the part reaches (12 at least).
+  // A track of the separated recording on screen (the project's own part: none).
+  const openTrack = tracks.find((t) => t.id === settings.track && !t.main) ?? null;
+  // The project's own part, alone, to play along with (when it was separated).
+  const mainStem = useStemAudio(project.id, tracks.find((t) => t.main), media);
+  const openTrackById = async (id: TrackId | null) => {
+    const track = id === null ? undefined : tracks.find((t) => t.id === id);
+    if (id !== null && track && !track.transcribed) {
+      const api = requireApi();
+      setTranscribingTrack({ id, fraction: 0 });
+      const stop = api.onTranscriptionProgress((progress: TranscriptionProgress) =>
+        setTranscribingTrack({ id, fraction: progress.stage === 'transcribing' ? progress.fraction : progress.stage === 'saving' ? 1 : 0 }),
+      );
+      try {
+        const result = await api.transcribeTrack(project.id, id);
+        if (!result.ok) {
+          if (result.error.code !== 'cancelled') toast({ title: 'Could not transcribe this track', description: result.error.message, variant: 'destructive' });
+          return;
+        }
+        setTracks(result.value);
+      } finally {
+        stop();
+        setTranscribingTrack(null);
+      }
+    }
+    setSelected(null);
+    setPlaySource('synth');
+    updateSettings({ ...settingsRef.current, track: id });
+  };
+
   const neck = useMemo(() => {
     let highest = 0;
     for (const bars of arrangement.bass ? [arrangement.bars, arrangement.bass] : [arrangement.bars]) {
@@ -974,16 +1042,18 @@ const ProjectEditor = ({ project }: { project: Project }) => {
           onClose={() => setIsolateAgain(false)}
         />
 
-        <Select value={settings.part} onValueChange={(value) => updateSettings({ ...settings, part: value as PartId })}>
-          <SelectTrigger id="part" className={CHIP} aria-label="Part" title="Two guitars, or a melody over its accompaniment: write one of them">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Everything</SelectItem>
-            <SelectItem value="melody">Melody / lead</SelectItem>
-            <SelectItem value="accompaniment">Accompaniment</SelectItem>
-          </SelectContent>
-        </Select>
+        {twoParts && (
+          <Select value={partId} onValueChange={(value) => updateSettings({ ...settings, part: value as PartId })}>
+            <SelectTrigger id="part" className={CHIP} aria-label="Part" title="Two guitars, or a melody over its accompaniment: write one of them">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Everything</SelectItem>
+              <SelectItem value="melody">Melody / lead</SelectItem>
+              <SelectItem value="accompaniment">Accompaniment</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
 
         <span className="mx-1 h-6 w-px bg-border" aria-hidden />
 
@@ -1067,13 +1137,17 @@ const ProjectEditor = ({ project }: { project: Project }) => {
               Detected · {detectedTempo.bpm} BPM
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuCheckboxItem
-              checked={settings.tempoChanges}
-              onCheckedChange={(tempoChanges) => updateSettings({ ...settings, tempoChanges })}
-              title="Follow the recording when it speeds up or slows down (otherwise the tempo is constant)"
-            >
-              Follow tempo changes
-            </DropdownMenuCheckboxItem>
+            <DropdownMenuLabel className="font-normal text-muted-foreground">How the tempo follows the recording</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={settings.tempoMode} onValueChange={(value) => updateSettings({ ...settings, tempoMode: value as TempoMode })}>
+              {TEMPO_MODE_CHOICES.map(({ mode, label, hint }) => (
+                <DropdownMenuRadioItem key={mode} value={mode} title={hint} onSelect={(e) => e.preventDefault()} data-testid={`tempo-mode-${mode}`}>
+                  {label}
+                  {mode === 'auto' && settings.tempoMode === 'auto' && (
+                    <span className="ml-auto text-xs text-muted-foreground">{metronomeBeats ? 'metronome' : TEMPO_MODE_NAMES[autoTempoMode]}</span>
+                  )}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
 
@@ -1254,10 +1328,42 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         </div>
       )}
 
+      {mainStem.audio}
+      <TrackList tracks={tracks} mainName={instrument.name} current={openTrack?.id ?? null} transcribing={transcribingTrack} onOpen={(id) => void openTrackById(id)} />
+      {partId !== 'all' && playSource !== 'synth' && !openTrack && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-gh-blue/40 bg-gh-blue/10 px-4 py-2.5 text-sm text-gh-blue" role="status" data-testid="part-notice">
+          <span className="min-w-0 flex-1">
+            The score shows the {partId === 'melody' ? 'melody' : 'accompaniment'} only, but the {playSource === 'track' ? 'track' : 'recording'} plays
+            everything: hear the {partId === 'melody' ? 'melody' : 'accompaniment'} alone with the transcription.
+          </span>
+          <Button size="sm" variant="outline" className="rounded-full" onClick={() => setPlaySource('synth')}>
+            Hear the transcription
+          </Button>
+        </div>
+      )}
+      {openTrack ? (
+        <TrackScore
+          projectId={project.id}
+          track={openTrack}
+          title={title}
+          key_={shownKey}
+          timing={timing}
+          chords={settings.chords}
+          asTab={settings.trackTab?.includes(openTrack.id) ?? false}
+          onAsTabChange={(asTab) =>
+            updateSettings({ ...settings, trackTab: asTab ? [...(settings.trackTab ?? []), openTrack.id] : (settings.trackTab ?? []).filter((t) => t !== openTrack.id) })
+          }
+          media={transpose || mediaError ? null : media}
+          video={media}
+        />
+      ) : (
       <ScoreView
         tex={tex}
         // The recording cannot follow a transposed part (or an unplayable codec).
         media={transpose || mediaError ? null : media}
+        trackMedia={transpose ? null : mainStem.element}
+        source={playSource}
+        onSourceChange={setPlaySource}
         mediaOffset={arrangement.startTime}
         onNoteClick={selectNote}
         selected={selected}
@@ -1396,6 +1502,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
           </>
         }
       />
+      )}
 
       <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
         <DialogContent className="max-w-md">

@@ -135,6 +135,28 @@ const median = (values: number[]) => {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 };
 
+/**
+ * The beats tracked around a tempo, over the notes only (beyond them the grid continues at the edge
+ * tempo; tracked beats there are guesses). Null when there are too few, or when the tracker followed
+ * half or double the expected tempo.
+ */
+function trackedBeats(notes: NoteEvent[], bpm: number): number[] | null {
+  if (notes.length === 0) return null;
+  const first = Math.min(...notes.map((n) => n.start));
+  const last = Math.max(...notes.map((n) => n.start));
+  const period = 60 / bpm;
+  const raw = trackBeats(notes, bpm).filter((b) => b >= first - period / 4 && b <= last + period / 4);
+  if (raw.length < 16) return null;
+  const intervals = raw.slice(1).map((b, i) => b - raw[i]);
+  return Math.abs(median(intervals) / period - 1) > 0.15 ? null : raw;
+}
+
+/** Slowest and fastest of local tempos (10th and 90th percentiles), in BPM. */
+function tempoRange(intervals: number[]): [number, number] {
+  const sorted = intervals.map((i) => 60 / i).sort((a, b) => a - b);
+  return [Math.round(sorted[Math.floor(sorted.length * 0.1)]), Math.round(sorted[Math.floor(sorted.length * 0.9)])];
+}
+
 export interface TempoChanges {
   /** Whether the tempo changes enough to be followed (otherwise use a constant tempo). */
   variable: boolean;
@@ -150,16 +172,9 @@ export interface TempoChanges {
  */
 export function detectTempoChanges(notes: NoteEvent[], bpm: number): TempoChanges {
   const steady: TempoChanges = { variable: false, beats: [], range: [bpm, bpm] };
-  const first = Math.min(...notes.map((n) => n.start));
-  const last = Math.max(...notes.map((n) => n.start));
-  const period = 60 / bpm;
-  // Beyond the notes the grid continues at the edge tempo; tracked beats there are guesses.
-  const raw = trackBeats(notes, bpm).filter((b) => b >= first - period / 4 && b <= last + period / 4);
-  if (raw.length < 16) return steady;
-
+  const raw = trackedBeats(notes, bpm);
+  if (!raw) return steady;
   const intervals = raw.slice(1).map((b, i) => b - raw[i]);
-  // The tracker must have followed the expected tempo, not half or double of it.
-  if (Math.abs(median(intervals) / period - 1) > 0.15) return steady;
   // Remove jitter: median of 5 intervals, then the local tempo over 8 beats.
   const smooth = intervals.map((_, i) => median(intervals.slice(Math.max(0, i - 2), i + 3)));
   const local = smooth.map((_, i) => 60 / median(smooth.slice(Math.max(0, i - 4), i + 4)));
@@ -188,6 +203,40 @@ export function detectTempoChanges(notes: NoteEvent[], bpm: number): TempoChange
     beats.push(predicted + (raw[i + 1] - predicted) * 0.5);
   });
   return { variable: true, beats, range };
+}
+
+/**
+ * Follows the player beat by beat, for a piece played freely (rubato, a cadenza): the tracked beats,
+ * each averaged with its neighbours (over 3 beats) to take out the jitter of single notes.
+ */
+export function followPlayer(notes: NoteEvent[], bpm: number): TempoChanges {
+  const raw = trackedBeats(notes, bpm);
+  if (!raw) return { variable: false, beats: [], range: [bpm, bpm] };
+  const beats = raw.map((b, i) => (i === 0 || i === raw.length - 1 ? b : (raw[i - 1] + 2 * b + raw[i + 1]) / 4));
+  return { variable: true, beats, range: tempoRange(beats.slice(1).map((b, i) => b - beats[i])) };
+}
+
+/** Beats in a window whose length is compared, and how far a window may stray before it counts. */
+const WINDOW_BEATS = 4;
+const FREE_WINDOW_CHANGE = 0.08;
+/** Share of straying windows from which a piece is followed beat by beat. */
+const FREE_SHARE = 0.25;
+
+/**
+ * How the tempo of a recording is best followed: by sections (a tempo that holds over bars, changing
+ * now and then: detectTempoChanges) or beat by beat (followPlayer). Each 4-beat window is compared
+ * with the windows around it (over about 3 bars): when more than a quarter differ by more than 8%,
+ * the player stretches and pushes the beat too often for a tempo per section.
+ */
+export function chooseTempoMode(notes: NoteEvent[], bpm: number): 'sections' | 'player' {
+  const raw = trackedBeats(notes, bpm);
+  if (!raw || raw.length < 4 * WINDOW_BEATS) return 'sections';
+  const windows = raw.slice(WINDOW_BEATS).map((b, i) => b - raw[i]);
+  const straying = windows.filter((w, i) => {
+    const around = median(windows.slice(Math.max(0, i - 2 * WINDOW_BEATS), i + 2 * WINDOW_BEATS + 1));
+    return Math.abs(w / around - 1) > FREE_WINDOW_CHANGE;
+  }).length;
+  return straying / windows.length > FREE_SHARE ? 'player' : 'sections';
 }
 
 export interface ClickGrid {

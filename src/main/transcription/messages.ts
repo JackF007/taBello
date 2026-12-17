@@ -8,8 +8,15 @@ export interface WorkerRequest {
   ffmpegPath: string;
   instrument: InstrumentId;
   sensitivity: Sensitivity;
-  /** Isolate one source with Demucs before detecting notes. */
-  separation?: { modelPath: string; source: DemucsSource };
+  /**
+   * Isolate one source with Demucs before detecting notes. With `stemsDir`, the `keep` parts are
+   * also saved there (as FLAC), to be transcribed later without separating again.
+   */
+  separation?: { modelPath: string; source: DemucsSource; stemsDir?: string; keep?: DemucsSource[] };
+  /** Detect notes in this range instead of the instrument's (a saved part: piano, vocals, other). */
+  range?: { minHz: number; maxHz: number };
+  /** Tell bowed notes (a violin) from the plucked ones and return them apart (guitar, ukulele). */
+  splitBowed?: boolean;
 }
 
 /** Main → transcription worker. */
@@ -20,5 +27,14 @@ export type MainToWorkerMessage =
 /** Transcription worker → main. */
 export type WorkerMessage =
   | { type: 'progress'; progress: TranscriptionProgress }
-  | { type: 'result'; notes: NoteEvent[]; durationSeconds: number; metronome?: ClickTrack }
+  | {
+      type: 'result';
+      notes: NoteEvent[];
+      durationSeconds: number;
+      metronome?: ClickTrack;
+      /** Parts saved in `separation.stemsDir` (those with music in them). */
+      stems?: DemucsSource[];
+      /** Bowed notes taken out of `notes` (see bowed.ts). */
+      bowed?: NoteEvent[];
+    }
   | { type: 'error'; code: ErrorCode; message: string };

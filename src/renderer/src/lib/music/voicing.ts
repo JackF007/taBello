@@ -80,3 +80,74 @@ export function chordVoicing({ root, intervals, bass, tuning, frets }: VoicingRe
   }
   return (best as { frets: (number | null)[] } | null)?.frets ?? null;
 }
+
+/** A known chord shape found in notes struck together: its name and where it is played. */
+export interface MatchedVoicing {
+  /** e.g. "open C", "barre at 5". */
+  name: string;
+  /** Frets from the lowest string up, null for a string not played. */
+  frets: (number | null)[];
+}
+
+const STANDARD = [40, 45, 50, 55, 59, 64];
+
+// The shapes of chord charts, in standard tuning: open chords, and the two movable barre shapes
+// (on the 6th and on the 5th string), moved along the neck.
+const OPEN_SHAPES: Record<string, (number | null)[]> = {
+  C: [null, 3, 2, 0, 1, 0],
+  A: [null, 0, 2, 2, 2, 0],
+  G: [3, 2, 0, 0, 0, 3],
+  E: [0, 2, 2, 1, 0, 0],
+  D: [null, null, 0, 2, 3, 2],
+  Am: [null, 0, 2, 2, 1, 0],
+  Em: [0, 2, 2, 0, 0, 0],
+  Dm: [null, null, 0, 2, 3, 1],
+  A7: [null, 0, 2, 0, 2, 0],
+  E7: [0, 2, 0, 1, 0, 0],
+  D7: [null, null, 0, 2, 1, 2],
+  G7: [3, 2, 0, 0, 0, 1],
+  C7: [null, 3, 2, 3, 1, 0],
+  B7: [null, 2, 1, 2, 0, 2],
+  Am7: [null, 0, 2, 0, 1, 0],
+  Em7: [0, 2, 0, 0, 0, 0],
+  Dm7: [null, null, 0, 2, 1, 1],
+  Cmaj7: [null, 3, 2, 0, 0, 0],
+  Fmaj7: [null, null, 3, 2, 1, 0],
+  F: [1, 3, 3, 2, 1, 1],
+};
+const BARRE_SHAPES: (number | null)[][] = [
+  [0, 2, 2, 1, 0, 0],
+  [0, 2, 2, 0, 0, 0],
+  [0, 2, 0, 1, 0, 0],
+  [0, 2, 0, 0, 0, 0],
+  [null, 0, 2, 2, 2, 0],
+  [null, 0, 2, 2, 1, 0],
+  [null, 0, 2, 0, 2, 0],
+  [null, 0, 2, 0, 1, 0],
+];
+
+/**
+ * The chart shape that plays these pitches (struck together), if one does: every pitch is a note of
+ * the shape, on its string, and they are at least three and most of the shape (a strum can miss a
+ * string or two). Open shapes first, then barres low on the neck. Standard tuning only.
+ */
+export function matchVoicing(pitches: number[], tuning: number[], frets: number): MatchedVoicing | null {
+  if (tuning.length !== 6 || tuning.some((p, i) => p !== STANDARD[i])) return null;
+  const wanted = [...new Set(pitches)];
+  if (wanted.length < 3) return null;
+  const fits = (shape: (number | null)[]) => {
+    const sounding = shape.map((f, s) => (f === null ? null : tuning[s] + f));
+    const played = sounding.filter((p): p is number => p !== null);
+    if (shape.some((f) => f !== null && f > frets)) return false;
+    // Each pitch once in the shape (so its string is known), and most of the shape heard.
+    return wanted.every((p) => played.filter((q) => q === p).length === 1) && wanted.length >= Math.ceil(played.length * 0.6);
+  };
+  for (const [name, shape] of Object.entries(OPEN_SHAPES)) if (fits(shape)) return { name: `open ${name}`, frets: shape };
+  for (let barre = 1; barre <= 12; barre++) {
+    for (const shape of BARRE_SHAPES) {
+      const moved = shape.map((f) => (f === null ? null : f + barre));
+      if (fits(moved)) return { name: `barre at ${barre}`, frets: moved };
+    }
+  }
+  return null;
+}

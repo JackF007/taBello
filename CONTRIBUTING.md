@@ -69,7 +69,28 @@ TaBello's accuracy: download and unzip `annotation` and `audio_mono-mic` into on
 - macOS / Linux: `GUITARSET_DIR=/path/to/GuitarSet npm run benchmark`
 - Windows PowerShell: `$env:GUITARSET_DIR="C:\path\to\GuitarSet"; npm run benchmark`
 
-Optional env vars: `GUITARSET_LIMIT=20`, `GUITARSET_FILTER=solo`. It reports note precision, recall and F1, and how often notes land on the string the guitarist used; results go to `benchmark/results/`.
+Optional env vars: `GUITARSET_LIMIT=20`, `GUITARSET_FILTER=solo`. It reports, averaged over the tracks
+(results go to `benchmark/results/`):
+
+- note precision, recall and F1 (onsets within 50 ms), and F1 with offsets too (within 50 ms or 20% of
+  the note's length, whichever is longer);
+- fragmentation: detected notes per labelled note found (1 is ideal; more means held notes split);
+- how often notes land on the string the guitarist used, with the detected notes and with the true ones;
+- rhythm error: the median gap between a note's written time (on the grid) and its labelled time;
+- chord accuracy, on accompaniment ("comp") tracks: the share of beats whose written chord name has the
+  root and quality of the lead-sheet chord;
+- the detected notes matching nothing, by likely cause: a held note started again, a neighbouring pitch,
+  an overtone, or noise.
+
+To measure a recording you cannot share (one under copyright), use `npm run measure`: it runs the
+same decoding, separation and detection as the app and prints, for each time range, the notes written
+and those at or above a pitch (JSON), writing nothing to disk:
+
+```
+npm run measure -- recording.mp4 --isolate guitar --model path/to/htdemucs_6s.onnx --range 0-45 --range 60-150 --min-pitch 79
+```
+
+Never commit such a recording, nor frames or audio taken from it; put its numbers in the pull request.
 
 ## Releases
 
