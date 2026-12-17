@@ -970,7 +970,15 @@ neighbour 183 → 180, overtone 224 → 201, noise 493 → 492.
 *Café 1930* (measured locally with `npm run measure`, guitar chosen; notes at
 or above G5):
 
-CAFE_TABLE
+| Run | Intro (0–45 s), notes | Intro, high | With violin (60–150 s), notes | With violin, high |
+| :--- | ---: | ---: | ---: | ---: |
+| `main`, mix | 126 | 1 | 408 | 18 |
+| This branch, mix | 122 (2 to *Bowed*) | 1 | 365 (35 to *Bowed*) | 17 |
+| This branch, *Isolate* (six parts) | 120 (2 to *Bowed*) | 0 | 352 (32 to *Bowed*) | 18 |
+| G1 target | at least 120 | | | at most 4 |
+
+Notes written in the guitar's tab; the shadow-overtone rule removes a few
+more before the bowed notes are taken out.
 
 ### Findings
 
