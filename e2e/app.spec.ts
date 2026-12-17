@@ -400,6 +400,12 @@ test('says when other instruments play along, and offers to isolate the guitar',
   await band.getByRole('button', { name: 'Isolate the guitar' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Isolate the guitar?');
+  // With the model installed (TABELLO_DEMUCS_MODEL), isolating is tested with the band sample.
+  if (process.env.TABELLO_DEMUCS_MODEL) {
+    await dialog.getByRole('button', { name: 'Not now' }).click();
+    await expect(dialog).toHaveCount(0);
+    return;
+  }
   // The separation model is not installed in the tests: TaBello says where to get it.
   await dialog.getByRole('button', { name: 'Isolate the guitar' }).click();
   await expect(dialog.getByRole('alert')).toContainText('not on this computer yet');
@@ -464,10 +470,13 @@ test('transcribes a bundled sample', async () => {
 });
 
 test('transcribes a band sample for the instrument chosen, and its bass on demand', async () => {
+  // With the separation model installed, band samples are isolated: about as long as the song, twice.
+  const wait = process.env.TABELLO_DEMUCS_MODEL ? 600_000 : 120_000;
+  if (process.env.TABELLO_DEMUCS_MODEL) test.setTimeout(1_500_000);
   await page.getByRole('link', { name: 'Transcribe', exact: true }).click();
   await page.getByRole('radio', { name: 'Guitar' }).click();
   await page.getByRole('button', { name: 'Try When the Saints Go Marching In' }).click();
-  await page.waitForURL(/#\/project\//, { timeout: 120_000 });
+  await page.waitForURL(/#\/project\//, { timeout: wait });
   await expect(page.locator('#instrument')).toContainText('Guitar');
   const guitarUrl = page.url();
 
@@ -477,7 +486,7 @@ test('transcribes a band sample for the instrument chosen, and its bass on deman
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Transcribe the bass?');
   await dialog.getByRole('button', { name: 'Transcribe the bass' }).click();
-  await expect.poll(() => page.url(), { timeout: 120_000 }).not.toBe(guitarUrl);
+  await expect.poll(() => page.url(), { timeout: wait }).not.toBe(guitarUrl);
   await expect(page.locator('#instrument')).toContainText('Bass');
   await expect(page.locator('#tuning')).toContainText('E A D G)');
   // The guitar tab is still in the library.

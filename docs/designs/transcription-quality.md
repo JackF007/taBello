@@ -1,7 +1,7 @@
 # Cleaner transcription of mixed recordings
 
 *   **Author:** JackF007
-*   **Status:** Proposed
+*   **Status:** Implemented (first version); G1 and G3 not met, see Implementation Notes
 *   **Date:** 2026-12-17
 
 --------------------------------------------------------------------------------
@@ -937,6 +937,91 @@ saved in a project.
     pull request, the recording does not).
 *   **Merge rule**: a phase merges when its goal's number improves and no
     other number in the table gets worse by more than 1 point.
+
+## Implementation Notes
+
+All phases were built on one branch. What was measured, and where the code
+differs from the plan above.
+
+### Measurements
+
+GuitarSet, `audio_mono-mic`, sensitivity *normal*. "Tuned" is the first 60
+tracks (sorted by name), used to choose the new rules; "held out" is the next
+60, used only to check them. Before is `main` at the start of this work.
+
+| Metric | Tuned, before | Tuned, after | Held out, before | Held out, after |
+| :--- | ---: | ---: | ---: | ---: |
+| Note precision | 84.5% | 84.8% | 87.8% | 87.9% |
+| Note recall | 72.6% | 72.5% | 73.0% | 73.0% |
+| Note F1 | 76.6% | 76.7% | 79.2% | 79.2% |
+| Note F1 with offsets | 49.9% | 49.9% | 51.4% | 51.4% |
+| Fragmentation | 1.147 | 1.147 | 1.117 | 1.117 |
+| String accuracy | 59.9% | 60.5% | 44.8% | 45.4% |
+| Chord accuracy (comp) | 69.5% | 69.2% | 72.4% | 72.4% |
+| Rhythm error (median) | 29.1 ms | 29.0 ms | 32.8 ms | 32.6 ms |
+
+The held-out "before" column for notes is `main`'s clean-up with this
+branch's fingering; for string and chord accuracy it is this branch's notes
+with `main`'s fingering.
+
+Unmatched detected notes on the tuned set, before → after: restart 481 → 469,
+neighbour 183 → 180, overtone 224 → 201, noise 493 → 492.
+
+*Café 1930* (measured locally with `npm run measure`, guitar chosen; notes at
+or above G5):
+
+CAFE_TABLE
+
+### Findings
+
+*   **The six-part model does not separate the violin.** Its guitar part
+    keeps the violin: in the passage with the violin, the isolated guitar has
+    about as many notes, and as many high notes, as the mix. G1 is not met by
+    separation.
+*   **Bowed notes are told apart, weakly** (`bowed.ts`, not in the plan). A
+    note that swells in (80 ms or more to come within 3 dB of its peak, a rise
+    of 6 dB or more after its first 20 ms), struck alone (no other note within
+    40 ms), is taken for bowed; when at least 5% of the notes (and 20) are,
+    they move to a *Bowed (violin)* track. Fast violin passages have no swell
+    and stay with the guitar. The rule "struck alone" was added after two of
+    the tuned GuitarSet tracks (strummed rock accompaniments) had 5–7% of
+    their notes taken for bowed; with it, none of the 120 tracks is split.
+*   **Held notes (G3).** The remaining "restart" notes cannot be told from
+    real repeated notes with what the clean-up sees (onset strength, attack,
+    loudness, the activation before and after, the onsets of other pitches):
+    the best threshold rules removed 3 of 335, and a linear classifier lost
+    one real note for every three or four restarts it caught. No restart rule
+    was added. Fragmentation did not drop; G3 is not met. A rule for an
+    overtone of a ringing note, starting after it without an onset of its own,
+    was added: it helps a little on both sets. A rule for much quieter notes a
+    step or two from a ringing one also helped on GuitarSet, but took real
+    notes out of a melody moving by steps (the *Ode to Joy* sample), and was
+    left out.
+*   **Phase 4.** Repeated patterns change the fingering where the hand would
+    otherwise stay elsewhere (a unit test shows an arpeggio played again after
+    a phrase high on the neck). On GuitarSet the effect is small.
+
+### Differences from the plan
+
+*   **Models**: one six-part model is offered (download or import). The
+    four-part model of earlier versions keeps working while it is installed,
+    and *Remove* deletes both; there is no model list.
+*   **Chords in the benchmark** come from the lead-sheet annotation, not the
+    performed one: the performed labels carry extensions and slash basses
+    from the playing (`D#:sus2(7)/1`), the lead sheet is what a reader writes.
+*   **Patterns** group bars with the same notes at the same places (the same
+    chord), not intervals over the chord's root: a pattern over another chord
+    is not moved there. Chart shapes and patterns are preferences in the
+    fingering search, not fixed positions, and leave the arrangement's cost
+    (used to choose a capo or tuning) unchanged. The shape's name is not
+    written next to the chord name.
+*   **`chooseTempoMode`** compares each 4-beat window with the median of the
+    windows around it (about three bars), not with its two neighbours, so a
+    steady ritardando stays *by section*; its test uses rubato (bars held back
+    and pushed on by about 15%).
+*   **Tracks** are read-only; a *Write as guitar tab* switch is offered for
+    parts written on a staff. The playback source *Track* is offered for the
+    project's own part and for each open track.
 
 --------------------------------------------------------------------------------
 
