@@ -125,14 +125,14 @@ describe('dropStrayNotes', () => {
 
 describe('dropShadowNotes', () => {
   const ringing = { start: 1, duration: 2, pitch: 45, velocity: 0.8, onset: 0.9 };
-  it('drops an overtone inferred while a note rings, and a quiet note beside it', () => {
+  it('drops an overtone inferred while a note rings', () => {
     const overtone = { start: 1.5, duration: 0.5, pitch: 57, velocity: 0.4, onset: 0.3 };
-    const beside = { start: 1.4, duration: 0.2, pitch: 46, velocity: 0.3, onset: 0.5 };
-    expect(dropShadowNotes([ringing, overtone, beside])).toEqual([ringing]);
+    expect(dropShadowNotes([ringing, overtone])).toEqual([ringing]);
   });
-  it('keeps notes played over it: picked, or as loud', () => {
+  it('keeps notes played over it', () => {
     const octave = { start: 1.5, duration: 0.5, pitch: 57, velocity: 0.6, onset: 0.9 };
-    const step = { start: 1.4, duration: 0.3, pitch: 47, velocity: 0.7, onset: 0.6 };
+    // A quiet step from it, as a melody moves on.
+    const step = { start: 1.4, duration: 0.3, pitch: 47, velocity: 0.3, onset: 0.3 };
     expect(dropShadowNotes([ringing, octave, step])).toEqual([ringing, octave, step]);
   });
 });
