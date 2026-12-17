@@ -92,6 +92,21 @@ describe('mergeBends', () => {
     expect(mergeBends(hammer)).toHaveLength(2);
   });
 
+  it('keeps the notes of a run played legato, however one seems to bend into the next', () => {
+    // G A B C D in sixteenths (as heard in a classical piece): B to C sounds like a quick bend.
+    const pair = [note(0.49, 0.08, 71, { attack: 0.18, slideOut: 1.3 }), note(0.62, 0.1, 72, { attack: 0, slideIn: -1 })];
+    const run = [note(0, 0.3, 67, { attack: 0.7 }), note(0.3, 0.19, 69, { attack: 0.6 }), ...pair, note(0.75, 0.16, 74, { attack: 0.5 })];
+    expect(mergeBends(run)).toEqual(run);
+    // The same two notes alone, or held as a bend is: a bend.
+    expect(mergeBends(pair)).toMatchObject([{ pitch: 71, bend: 1 }]);
+    const held = [note(0.3, 0.19, 69, { attack: 0.6 }), pair[0], { ...pair[1], duration: 0.5 }];
+    expect(mergeBends(held)).toMatchObject([{ pitch: 69 }, { pitch: 71, bend: 1 }]);
+    // A glide up at the end of a short note of a run: no bend either.
+    const glide = [note(0, 0.16, 65, { attack: 0.6 }), note(0.16, 0.26, 66, { attack: 0, slideOut: 1 })];
+    expect(mergeBends(glide)[1].bend).toBeUndefined();
+    expect(mergeBends([glide[1]])[0].bend).toBe(1);
+  });
+
   it('keeps a slur a semitone up, left by a step, however the next note seems glided into', () => {
     const slur = [note(0, 0.3, 64, { attack: 0.9, stepOut: true }), note(0.3, 0.5, 65, { attack: 0, slideIn: -0.7 })];
     expect(mergeBends(slur)).toEqual(slur);
