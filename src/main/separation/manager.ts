@@ -4,7 +4,7 @@
 import { access, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { SeparationModelStatus } from '../../shared/ipc';
-import { cleanStalePartFiles, deleteModel, downloadModel, importModel, isModelInstalled, MODEL_SOURCE, ModelError, type DownloadOptions } from './model';
+import { cleanStalePartFiles, deleteModel, downloadModel, importModel, isModelInstalled, LEGACY_MODEL, MODEL_SOURCE, ModelError, type DownloadOptions } from './model';
 
 /** Present when the user removed the model or stopped its download: no automatic download then. */
 const DECLINED_FILE = 'no-automatic-download';
@@ -34,17 +34,20 @@ export class SeparationModelManager {
   }
 
   async status(): Promise<SeparationModelStatus> {
+    const sixPart = await this.installed();
+    const legacy = !sixPart && !this.options.source && (await isModelInstalled(this.options.dir, LEGACY_MODEL.bytes, LEGACY_MODEL.file));
     return {
-      installed: await this.installed(),
+      installed: sixPart || legacy,
+      sixPart,
       downloading: this.running !== null,
       progress: this.progress,
       error: this.error,
       downloadBytes: MODEL_SOURCE.downloadBytes,
-      sizeBytes: MODEL_SOURCE.bytes,
+      sizeBytes: legacy ? LEGACY_MODEL.bytes : MODEL_SOURCE.bytes,
     };
   }
 
-  /** Optional auto-ensure helper (not called on startup; kept for opt-in / test workflows). */
+  /** Optional auto-ensure helper (not called on startup; kept for opt-in / test workflows). Only the six-part model counts. */
   async ensure(): Promise<void> {
     if ((await this.installed()) || (await this.declined())) return;
     await this.download().catch(() => undefined);
@@ -127,6 +130,7 @@ export class SeparationModelManager {
     return this.status();
   }
 
+  /** Whether the six-part model (or, in tests, the file given) is installed. */
   private installed(): Promise<boolean> {
     return isModelInstalled(this.options.dir, this.options.source?.expected?.bytes);
   }

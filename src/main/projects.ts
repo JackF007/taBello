@@ -4,7 +4,27 @@ import { app } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { access, constants, copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { MAX_NOTES, MAX_TRANSPOSE, MAX_VERSIONS, PART_IDS, type ClickTrack, type HandVision, type PartId, type NoteEvent, type NoteVersion, type Project, type ProjectSettings, type ProjectSummary } from '../shared/ipc';
+import {
+  MAX_NOTES,
+  MAX_TRANSPOSE,
+  MAX_VERSIONS,
+  PART_IDS,
+  SEPARATION_PARTS,
+  TEMPO_MODES,
+  TRACK_IDS,
+  type ClickTrack,
+  type HandVision,
+  type PartId,
+  type NoteEvent,
+  type NoteVersion,
+  type Project,
+  type ProjectSettings,
+  type ProjectSummary,
+  type SeparationPart,
+  type TempoMode,
+  type TrackId,
+  type TrackInfo,
+} from '../shared/ipc';
 import { INSTRUMENTS, isInstrumentId, MAX_CAPO, type InstrumentId } from '../shared/instruments';
 import { isMeterId } from '../shared/meters';
 
@@ -17,6 +37,22 @@ const ID_PATTERN = /^[a-f0-9]{32}$/;
 /** A metronome heard in the recording (its clicks: the beats). */
 const METRONOME = 'metronome.json';
 const VISION = 'vision.json';
+/** Parts of the recording saved when it was separated (<part>.flac), and the tracks' notes. */
+const STEMS = 'stems';
+const TRACKS = 'tracks';
+
+const isTrackId = (value: unknown): value is TrackId => TRACK_IDS.includes(value as TrackId);
+
+function isValidTracks(value: unknown): value is TrackInfo[] {
+  return (
+    Array.isArray(value) &&
+    value.every((t: unknown) => {
+      if (typeof t !== 'object' || t === null) return false;
+      const { id, main, transcribed, audio } = t as Record<string, unknown>;
+      return isTrackId(id) && (main === undefined || typeof main === 'boolean') && typeof transcribed === 'boolean' && typeof audio === 'boolean';
+    })
+  );
+}
 
 const isTimes = (value: unknown): value is number[] => Array.isArray(value) && value.every((t) => typeof t === 'number' && Number.isFinite(t) && t >= 0);
 export function isClickTrack(value: unknown): value is ClickTrack {
@@ -128,10 +164,12 @@ function sanitizeSettings(s: ProjectSettings): ProjectSettings {
     meter: s.meter,
     chords: s.chords,
     techniques: s.techniques,
-    tempoChanges: s.tempoChanges,
+    tempoMode: s.tempoMode,
     transpose: s.transpose,
     part: s.part,
     videoHand: s.videoHand,
+    ...(s.track ? { track: s.track } : {}),
+    ...(s.trackTab?.length ? { trackTab: [...new Set(s.trackTab)] } : {}),
   };
 }
 
@@ -180,14 +218,15 @@ async function readMeta(dir: string): Promise<StoredMeta | null> {
   try {
     const meta = JSON.parse(await readFile(path.join(dir, 'meta.json'), 'utf8')) as StoredMeta;
     if (meta.schemaVersion !== 1) return null;
-    return { ...meta, settings: normalizeSettings(meta.settings) };
+    const { tracks, ...rest } = meta;
+    return { ...rest, settings: normalizeSettings(meta.settings), ...(isValidTracks(tracks) && tracks.length ? { tracks } : {}) };
   } catch {
     return null;
   }
 }
 
 /** Brings settings saved by older versions up to date. */
-function normalizeSettings(settings: Partial<ProjectSettings>): ProjectSettings {
+function normalizeSettings(settings: Partial<ProjectSettings> & { tempoChanges?: boolean }): ProjectSettings {
   // Piano, violin and accordion were briefly supported; their projects reopen as guitar.
   const instrument: InstrumentId = isInstrumentId(settings.instrument) ? settings.instrument : 'guitar';
   const sameInstrument = instrument === settings.instrument;
@@ -201,10 +240,13 @@ function normalizeSettings(settings: Partial<ProjectSettings>): ProjectSettings 
     meter: isMeterId(settings.meter) ? settings.meter : null,
     chords: settings.chords ?? true,
     techniques: settings.techniques ?? true,
-    tempoChanges: settings.tempoChanges ?? true,
+    // Earlier versions had a "follow tempo changes" switch: on is now chosen from the recording.
+    tempoMode: TEMPO_MODES.includes(settings.tempoMode as TempoMode) ? settings.tempoMode! : settings.tempoChanges === false ? 'steady' : 'auto',
     transpose: Number.isInteger(settings.transpose) && Math.abs(settings.transpose!) <= MAX_TRANSPOSE ? settings.transpose! : 0,
     part: PART_IDS.includes(settings.part as PartId) ? settings.part! : 'all',
     videoHand: settings.videoHand ?? true,
+    ...(isTrackId(settings.track) ? { track: settings.track } : {}),
+    ...(Array.isArray(settings.trackTab) && settings.trackTab.every(isTrackId) && settings.trackTab.length ? { trackTab: settings.trackTab } : {}),
   };
 }
 
@@ -214,7 +256,7 @@ function toSummary({ schemaVersion: _version, sourcePath: _path, ...summary }: S
 
 export function isValidSettings(value: unknown): value is ProjectSettings {
   if (typeof value !== 'object' || value === null) return false;
-  const { instrument, tuningId, tempo, capo, meter, chords, techniques, tempoChanges, transpose, part, videoHand } = value as Record<string, unknown>;
+  const { instrument, tuningId, tempo, capo, meter, chords, techniques, tempoMode, transpose, part, videoHand, track, trackTab } = value as Record<string, unknown>;
   return (
     isInstrumentId(instrument) &&
     (tuningId === null || INSTRUMENTS[instrument].tunings.some((t) => t.id === tuningId)) &&
@@ -223,11 +265,13 @@ export function isValidSettings(value: unknown): value is ProjectSettings {
     (meter === null || isMeterId(meter)) &&
     typeof chords === 'boolean' &&
     typeof techniques === 'boolean' &&
-    typeof tempoChanges === 'boolean' &&
+    TEMPO_MODES.includes(tempoMode as TempoMode) &&
     Number.isInteger(transpose) &&
     Math.abs(transpose as number) <= MAX_TRANSPOSE &&
     PART_IDS.includes(part as PartId) &&
-    typeof videoHand === 'boolean'
+    typeof videoHand === 'boolean' &&
+    (track === undefined || track === null || isTrackId(track)) &&
+    (trackTab === undefined || (Array.isArray(trackTab) && trackTab.length <= TRACK_IDS.length && trackTab.every(isTrackId)))
   );
 }
 
@@ -322,6 +366,10 @@ export async function createProject(input: {
   title?: string;
   isolated?: boolean;
   metronome?: ClickTrack;
+  /** Parts saved by the separation (in `dir`, moved into the project), and the one transcribed. */
+  stems?: { dir: string; parts: SeparationPart[]; main: SeparationPart };
+  /** Bowed notes taken out of the guitar's: a track of their own. */
+  bowed?: NoteEvent[];
 }): Promise<ProjectSummary> {
   const id = randomUUID().replaceAll('-', '');
   const dir = path.join(projectsDir(), id);
@@ -339,9 +387,23 @@ export async function createProject(input: {
     sourcePath: input.sourcePath,
     durationSeconds: input.durationSeconds,
     noteCount: input.notes.length,
-    settings: { instrument: input.instrument, tuningId: null, tempo: null, capo: null, meter: null, chords: true, techniques: true, tempoChanges: true, transpose: 0, part: 'all', videoHand: true },
+    settings: { instrument: input.instrument, tuningId: null, tempo: null, capo: null, meter: null, chords: true, techniques: true, tempoMode: 'auto', transpose: 0, part: 'all', videoHand: true },
     ...(input.isolated ? { isolated: true } : {}),
   };
+  const tracks: TrackInfo[] = [];
+  if (input.stems?.parts.length) {
+    await renameWithRetry(input.stems.dir, path.join(dir, STEMS));
+    const { main } = input.stems;
+    // The project's own part first, then the others in a fixed order.
+    const parts = SEPARATION_PARTS.filter((p) => input.stems!.parts.includes(p)).sort((a, b) => Number(b === main) - Number(a === main));
+    for (const part of parts) tracks.push({ id: part, ...(part === main ? { main: true } : {}), transcribed: part === main, audio: true });
+  }
+  if (input.bowed?.length) {
+    await mkdir(path.join(dir, TRACKS), { recursive: true });
+    await writeJsonAtomic(path.join(dir, TRACKS, 'bowed.notes.json'), sanitizeNotes(input.bowed));
+    tracks.push({ id: 'bowed', transcribed: true, audio: false });
+  }
+  if (tracks.length) meta.tracks = tracks;
   await writeJsonAtomic(path.join(dir, 'notes.json'), input.notes);
   if (input.metronome) await writeJsonAtomic(path.join(dir, METRONOME), input.metronome);
   await writeJsonAtomic(path.join(dir, 'meta.json'), meta);
@@ -438,6 +500,45 @@ export async function applyProjectVideoTab(
     };
     await writeJsonAtomic(path.join(dir, 'meta.json'), updated);
     return toSummary(updated);
+  });
+}
+
+/** A saved part of the project's recording; only parts listed in its tracks. */
+export async function getProjectStemPath(id: string, part: unknown): Promise<string | null> {
+  const dir = projectDir(id);
+  const meta = dir && (await readMeta(dir));
+  if (!dir || !meta || !SEPARATION_PARTS.includes(part as SeparationPart)) return null;
+  if (!meta.tracks?.some((t) => t.id === part && t.audio)) return null;
+  const file = path.join(dir, STEMS, `${part as SeparationPart}.flac`);
+  return (await access(file).then(() => true, () => false)) ? file : null;
+}
+
+/** A track's notes, once transcribed. */
+export async function getTrackNotes(id: string, track: unknown): Promise<NoteEvent[] | null> {
+  const dir = projectDir(id);
+  const meta = dir && (await readMeta(dir));
+  if (!dir || !meta || !isTrackId(track) || !meta.tracks?.some((t) => t.id === track && t.transcribed)) return null;
+  // The project's own track: its notes are the project's (edits included).
+  if (meta.tracks.find((t) => t.id === track)?.main) return (await getProject(id))?.notes ?? null;
+  try {
+    const parsed = JSON.parse(await readFile(path.join(dir, TRACKS, `${track}.notes.json`), 'utf8')) as unknown;
+    return isValidNotes(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps a track's notes and marks it transcribed; returns the project's tracks. */
+export async function saveTrackNotes(id: string, track: TrackId, notes: NoteEvent[]): Promise<TrackInfo[] | null> {
+  return withProjectLock(id, async () => {
+    const dir = projectDir(id);
+    const meta = dir && (await readMeta(dir));
+    if (!dir || !meta || !meta.tracks?.some((t) => t.id === track && !t.main)) return null;
+    await mkdir(path.join(dir, TRACKS), { recursive: true });
+    await writeJsonAtomic(path.join(dir, TRACKS, `${track}.notes.json`), sanitizeNotes(notes));
+    const tracks = meta.tracks.map((t) => (t.id === track ? { ...t, transcribed: true } : t));
+    await writeJsonAtomic(path.join(dir, 'meta.json'), { ...meta, tracks });
+    return tracks;
   });
 }
 

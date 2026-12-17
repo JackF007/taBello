@@ -376,6 +376,11 @@ export function removeHarmonics(notes: NoteEvent[]): NoteEvent[] {
 
 /** Runs polyphonic pitch detection on mono 22.05 kHz audio. */
 export async function detectNotes(recording: Float32Array, options: DetectNotesOptions): Promise<NoteEvent[]> {
+  return notesFromActivations(await modelActivations(recording, options), options);
+}
+
+/** Runs Basic Pitch over a recording, its metronome taken out first (see detectNotes). */
+export async function modelActivations(recording: Float32Array, options: Omit<DetectNotesOptions, 'minHz' | 'maxHz' | 'sensitivity'>): Promise<Activations> {
   await initTensorFlow(options.assets.wasmDir);
   // A metronome's clicks are taken out first: the guitar alone is analysed.
   const { audio, metronome } = removeMetronome(recording, SAMPLE_RATE);
@@ -395,7 +400,25 @@ export async function detectNotes(recording: Float32Array, options: DetectNotesO
     },
     (fraction) => options.onProgress?.(fraction),
   );
+  return { audio, metronome, frames, onsets, contours };
+}
 
+/** What Basic Pitch heard in a recording (its metronome taken out), frame by frame. */
+export interface Activations {
+  audio: Float32Array;
+  metronome: ReturnType<typeof removeMetronome>['metronome'];
+  /** Per frame (about 11.6 ms), per semitone from A0: note activation and onset strength. */
+  frames: number[][];
+  onsets: number[][];
+  /** Pitch contours, 3 bins per semitone (packed, see packContour). */
+  contours: Uint8Array[];
+}
+
+/** The notes in Basic Pitch's activations, cleaned up (see detectNotes). */
+export function notesFromActivations(
+  { audio, metronome, frames, onsets, contours }: Activations,
+  options: Pick<DetectNotesOptions, 'sensitivity' | 'minHz' | 'maxHz'>,
+): NoteEvent[] {
   const { onset, frame } = THRESHOLDS[options.sensitivity ?? 'normal'];
   const events = outputToNotesPoly(frames, onsets, onset, frame, MIN_NOTE_FRAMES, true, options.maxHz, options.minHz);
   const onsetStrength = (event: (typeof events)[number]) => {

@@ -4,7 +4,9 @@ import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { MAX_SEPARATION_SECONDS, type ClickTrack } from '../../shared/ipc';
 import { INSTRUMENTS } from '../../shared/instruments';
-import { DEMUCS_SAMPLE_RATE, halveSampleRate, separateSource } from '../separation/demucs';
+import { DEMUCS_SAMPLE_RATE, halveSampleRate, separateParts, type DemucsSource } from '../separation/demucs';
+import { splitBowed } from './bowed';
+import { createStemWriter, type StemWriter } from './stems';
 import type { MainToWorkerMessage, WorkerMessage, WorkerRequest } from './messages';
 import { assessNotes } from '../../shared/music-signal';
 import { checkAudioSignal, hasMusicalNotes, type AudioCheck } from './musicCheck';
@@ -24,7 +26,7 @@ const NO_MUSIC_MESSAGE =
   'TaBello could not find any instrument in this file. Non-musical recordings (speech, noise, silence) are not processed — make sure the video or audio contains music and the right instrument is selected.';
 
 /** Decodes the recording for Basic Pitch, rejecting non-musical audio early before heavy ML runs. */
-async function loadAudio(data: WorkerRequest, signal: AbortSignal): Promise<{ audio: Float32Array; audioCheck: AudioCheck }> {
+async function loadAudio(data: WorkerRequest, signal: AbortSignal): Promise<{ audio: Float32Array; audioCheck: AudioCheck; stems?: DemucsSource[] }> {
   if (!data.separation) {
     const audio = await decodeAudio(data.ffmpegPath, data.inputPath, { onProgress: progress('extracting'), signal });
     const audioCheck = checkAudioSignal(audio, SAMPLE_RATE);
@@ -47,17 +49,36 @@ async function loadAudio(data: WorkerRequest, signal: AbortSignal): Promise<{ au
   }
 
   progress('separating')(0);
-  const isolated = await separateSource(left, right, data.separation.source, {
-    modelPath: data.separation.modelPath,
-    wasmDir: ORT_DIR,
-    threads: Math.min(8, availableParallelism()),
-    onProgress: progress('separating'),
-    signal,
-  });
+  const { source, stemsDir, keep = [] } = data.separation;
+  const parts = [...new Set<DemucsSource>([source, ...(stemsDir ? keep : [])])];
+  const writer: StemWriter | null = stemsDir && keep.length ? await createStemWriter(data.ffmpegPath, stemsDir, keep) : null;
+  const isolated = new Float32Array(left.length);
+  let at = 0;
+  try {
+    await separateParts(
+      left,
+      right,
+      parts,
+      { modelPath: data.separation.modelPath, wasmDir: ORT_DIR, threads: Math.min(8, availableParallelism()), onProgress: progress('separating'), signal },
+      async (part, samples) => {
+        if (part === source) {
+          isolated.set(samples, at);
+          at += samples.length;
+        }
+        if (writer && keep.includes(part)) await writer.write(part, samples);
+      },
+    );
+  } catch (error) {
+    await writer?.abort();
+    throw error;
+  }
+  let mixEnergy = 0;
+  for (let i = 0; i < left.length; i++) mixEnergy += ((left[i] + right[i]) / 2) ** 2;
+  const stems = writer ? ((await writer.finish(mixEnergy)) as DemucsSource[]) : undefined;
   const audio = halveSampleRate(isolated);
   const audioCheck = checkAudioSignal(audio, SAMPLE_RATE);
   if (!audioCheck.musical) throw new PipelineError('no-music', NO_MUSIC_MESSAGE);
-  return { audio, audioCheck };
+  return { audio, audioCheck, stems };
 }
 
 const controller = new AbortController();
@@ -69,10 +90,10 @@ process.parentPort.on('message', async ({ data: message }: { data: MainToWorkerM
   }
   const data = message.request;
   try {
-    const { audio, audioCheck } = await loadAudio(data, controller.signal);
+    const { audio, audioCheck, stems } = await loadAudio(data, controller.signal);
     if (controller.signal.aborted) throw new PipelineError('cancelled', 'Transcription cancelled.');
 
-    const { minHz, maxHz } = INSTRUMENTS[data.instrument];
+    const { minHz, maxHz } = data.range ?? INSTRUMENTS[data.instrument];
     progress('transcribing')(0);
     let metronome: ClickTrack | undefined;
     const notes = await detectNotes(audio, {
@@ -90,7 +111,16 @@ process.parentPort.on('message', async ({ data: message }: { data: MainToWorkerM
     if (assessNotes(notes, durationSeconds) === 'none' || !hasMusicalNotes(notes, durationSeconds, audioCheck.windows)) {
       throw new PipelineError('no-music', NO_MUSIC_MESSAGE);
     }
-    post({ type: 'result', notes, durationSeconds, ...(metronome ? { metronome } : {}) });
+    // A violin playing with the guitar: its notes go apart (see bowed.ts).
+    const { plucked, bowed } = data.splitBowed ? splitBowed(audio, SAMPLE_RATE, notes) : { plucked: notes, bowed: [] };
+    post({
+      type: 'result',
+      notes: plucked,
+      durationSeconds,
+      ...(metronome ? { metronome } : {}),
+      ...(stems ? { stems } : {}),
+      ...(bowed.length ? { bowed } : {}),
+    });
     process.exit(0);
   } catch (error) {
     if (controller.signal.aborted) {

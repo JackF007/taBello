@@ -1,7 +1,10 @@
-// The source-separation model (htdemucs, 174 MB) is not shipped with TaBello: Meta provides the
-// weights for personal and research use only, which a GPL program cannot pass on. Users download
-// it once, on demand, from the npm registry (inside the demucs-js package), or import the file.
-// Either way its SHA-256 is checked before use.
+// The source-separation model is not shipped with TaBello: Meta provides the weights for personal
+// and research use only, which a GPL program cannot pass on. Users download it once, on demand, or
+// import the file; either way its SHA-256 is checked before use.
+// The model is htdemucs_6s (six parts: drums, bass, other, vocals, guitar, piano), as exported to
+// ONNX by the unblend package (pinned revision on Hugging Face). Earlier versions used the
+// four-part htdemucs from the demucs-js npm package (no guitar or piano part): a copy already
+// installed keeps working.
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
@@ -11,17 +14,28 @@ import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 
 export const MODEL_SOURCE = {
+  url: 'https://huggingface.co/Ryan5453/unblend/resolve/30b749fd691312b1e4b3f8fe79df0b51cde836cd/htdemucs_6s_fp32.onnx',
+  sha256: '4d22f22858ee831f9165ecc8ee63439666e4d0a99ff9088770508b94896437e9',
+  bytes: 110_395_774,
+  downloadBytes: 110_395_774,
+};
+
+/** The four-part model of earlier versions, still used when it is the one installed. */
+export const LEGACY_MODEL = {
   url: 'https://registry.npmjs.org/demucs/-/demucs-1.0.0.tgz',
   entry: 'package/htdemucs.onnx',
   sha256: 'da9e5101ee0804d04933974b59d8aae9c862e80e14f2f24e7c74cae76bdbe748',
   bytes: 174_263_526,
   downloadBytes: 98_176_342,
+  file: 'htdemucs.onnx',
 };
 
 const MAX_TAR_OVERHEAD = 64 * 1024 * 1024;
 const MAX_DOWNLOAD_OVERHEAD = 8 * 1024 * 1024;
 
-export const MODEL_FILE = 'htdemucs.onnx';
+export const MODEL_FILE = 'htdemucs_6s.onnx';
+
+const WRONG_MODEL = 'This is not the expected Demucs model file (htdemucs_6s_fp32.onnx, or htdemucs.onnx from demucs-js 1.0.0).';
 
 export class ModelError extends Error {
   constructor(
@@ -32,12 +46,19 @@ export class ModelError extends Error {
   }
 }
 
-export async function isModelInstalled(dir: string, bytes = MODEL_SOURCE.bytes): Promise<boolean> {
+export async function isModelInstalled(dir: string, bytes = MODEL_SOURCE.bytes, file = MODEL_FILE): Promise<boolean> {
   try {
-    return (await stat(path.join(dir, MODEL_FILE))).size === bytes;
+    return (await stat(path.join(dir, file))).size === bytes;
   } catch {
     return false;
   }
+}
+
+/** The model to separate with: the six-part one when installed, else the four-part one, else none. */
+export async function installedModel(dir: string): Promise<{ path: string; sixPart: boolean } | null> {
+  if (await isModelInstalled(dir)) return { path: path.join(dir, MODEL_FILE), sixPart: true };
+  if (await isModelInstalled(dir, LEGACY_MODEL.bytes, LEGACY_MODEL.file)) return { path: path.join(dir, LEGACY_MODEL.file), sixPart: false };
+  return null;
 }
 
 /** Removes any stale temporary `.part` files left behind after a crash or abrupt quit. */
@@ -118,7 +139,7 @@ async function writeVerified(chunks: AsyncIterable<Buffer>, file: string, expect
         for await (const chunk of chunks) {
           bytes += chunk.length;
           if (bytes > expected.bytes) {
-            throw new ModelError('invalid', 'This is not the expected Demucs model (htdemucs.onnx from demucs-js 1.0.0).');
+            throw new ModelError('invalid', WRONG_MODEL);
           }
           hash.update(chunk);
           yield chunk;
@@ -127,7 +148,7 @@ async function writeVerified(chunks: AsyncIterable<Buffer>, file: string, expect
       createWriteStream(temp),
     );
     if (bytes !== expected.bytes || hash.digest('hex') !== expected.sha256) {
-      throw new ModelError('invalid', 'This is not the expected Demucs model (htdemucs.onnx from demucs-js 1.0.0).');
+      throw new ModelError('invalid', WRONG_MODEL);
     }
     await rename(temp, file);
   } finally {
@@ -140,8 +161,8 @@ export interface DownloadOptions {
   /** Electron's net.fetch in the app (system proxy settings), plain fetch in tests. */
   fetch?: typeof fetch;
   url?: string;
-  /** Defaults to the real model (MODEL_SOURCE); tests use small files. */
-  expected?: ExpectedFile & { entry: string };
+  /** Defaults to the real model (MODEL_SOURCE), a plain file; with `entry`, a file inside a .tgz. Tests use small files. */
+  expected?: ExpectedFile & { entry?: string };
   onProgress?: (fraction: number) => void;
   signal?: AbortSignal;
 }
@@ -161,9 +182,10 @@ export async function downloadModel(options: DownloadOptions): Promise<void> {
     throw new ModelError('failed', 'Refused insecure redirect while downloading the model.');
   }
   const expected = options.expected ?? MODEL_SOURCE;
-  const maxCompressedBytes = Math.max(MODEL_SOURCE.downloadBytes, expected.bytes) + MAX_DOWNLOAD_OVERHEAD;
+  const entry = 'entry' in expected ? expected.entry : undefined;
+  const maxCompressedBytes = (entry ? Math.max(LEGACY_MODEL.downloadBytes, expected.bytes) : expected.bytes) + MAX_DOWNLOAD_OVERHEAD;
   const maxTarBytes = expected.bytes + MAX_TAR_OVERHEAD;
-  const total = Number(response.headers.get('content-length')) || MODEL_SOURCE.downloadBytes;
+  const total = Number(response.headers.get('content-length')) || (entry ? LEGACY_MODEL.downloadBytes : expected.bytes);
   let received = 0;
   const body = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream<Uint8Array>);
   const gunzip = createGunzip();
@@ -178,12 +200,16 @@ export async function downloadModel(options: DownloadOptions): Promise<void> {
     options.onProgress?.(Math.min(1, received / total));
   });
   try {
-    const tar = body.pipe(gunzip);
-    // pipe() does not forward errors (such as an abort) downstream.
-    body.on('error', (error) => gunzip.destroy(error));
-    // Prevent unhandled stream errors when extractTarEntry returns early after reading the wanted entry.
-    gunzip.on('error', () => undefined);
-    await writeVerified(extractTarEntry(tar, expected.entry, maxTarBytes), path.join(options.dir, MODEL_FILE), expected);
+    if (entry) {
+      const tar = body.pipe(gunzip);
+      // pipe() does not forward errors (such as an abort) downstream.
+      body.on('error', (error) => gunzip.destroy(error));
+      // Prevent unhandled stream errors when extractTarEntry returns early after reading the wanted entry.
+      gunzip.on('error', () => undefined);
+      await writeVerified(extractTarEntry(tar, entry, maxTarBytes), path.join(options.dir, MODEL_FILE), expected);
+    } else {
+      await writeVerified(body, path.join(options.dir, MODEL_FILE), expected);
+    }
   } catch (error) {
     if (options.signal?.aborted) throw new ModelError('cancelled', 'Download cancelled.');
     if (error instanceof ModelError) throw error;
@@ -195,16 +221,20 @@ export async function downloadModel(options: DownloadOptions): Promise<void> {
   options.onProgress?.(1);
 }
 
-/** Installs a model file the user already has (e.g. downloaded on another computer). */
-export async function importModel(dir: string, source: string, expected: ExpectedFile = MODEL_SOURCE): Promise<void> {
+/**
+ * Installs a model file the user already has (e.g. downloaded on another computer): the six-part
+ * model, or the four-part one of earlier versions (told apart by size).
+ */
+export async function importModel(dir: string, source: string, expected?: ExpectedFile): Promise<void> {
   const info = await stat(source);
-  if (!info.isFile() || info.size !== expected.bytes) {
-    throw new ModelError('invalid', 'This is not the expected Demucs model (htdemucs.onnx from demucs-js 1.0.0).');
-  }
+  const legacy = !expected && info.size === LEGACY_MODEL.bytes;
+  const wanted = expected ?? (legacy ? LEGACY_MODEL : MODEL_SOURCE);
+  if (!info.isFile() || info.size !== wanted.bytes) throw new ModelError('invalid', WRONG_MODEL);
   await mkdir(dir, { recursive: true });
-  await writeVerified(createReadStream(source), path.join(dir, MODEL_FILE), expected);
+  await writeVerified(createReadStream(source), path.join(dir, legacy ? LEGACY_MODEL.file : MODEL_FILE), wanted);
 }
 
 export async function deleteModel(dir: string): Promise<void> {
   await rm(path.join(dir, MODEL_FILE), { force: true });
+  await rm(path.join(dir, LEGACY_MODEL.file), { force: true });
 }

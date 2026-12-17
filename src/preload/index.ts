@@ -36,6 +36,8 @@ const api: TabelloApi = {
   exportFile: (request) => ipcRenderer.invoke(IpcChannels.exportFile, request),
   printScorePdf: () => ipcRenderer.invoke(IpcChannels.printScorePdf),
 
+  transcribeTrack: (projectId, track) => ipcRenderer.invoke(IpcChannels.transcribeTrack, projectId, track),
+  getTrackNotes: (projectId, track) => ipcRenderer.invoke(IpcChannels.getTrackNotes, projectId, track),
   getSeparationModel: () => ipcRenderer.invoke(IpcChannels.separationModelStatus),
   downloadSeparationModel: () => ipcRenderer.invoke(IpcChannels.downloadSeparationModel),
   cancelSeparationModelDownload: () => ipcRenderer.invoke(IpcChannels.cancelSeparationModelDownload),

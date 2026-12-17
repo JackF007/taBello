@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { MEDIA_SCHEME } from '../shared/ipc';
-import { getProjectSourcePath } from './projects';
+import { getProjectSourcePath, getProjectStemPath } from './projects';
 
 // In production the renderer is served from a custom `app://` scheme rather than file://,
 // so it gets a real origin (needed by alphaTab's workers/worklets) and a CSP header we control.
@@ -88,7 +88,8 @@ function handleAppRequest(): void {
 }
 
 /**
- * Serves the original audio/video of a saved project, so the renderer can play it back.
+ * Serves the original audio/video of a saved project (and the parts saved when it was separated),
+ * so the renderer can play it back.
  * Only files the user previously chose for transcription are reachable (looked up by project id).
  * Supports HTTP range requests, which <audio>/<video> need for seeking.
  */
@@ -103,8 +104,16 @@ function handleMediaRequest(): void {
     }
     const { host, pathname } = parsed;
     if (host !== 'project') return notFound();
-    const id = decodePath(pathname.slice(1));
-    const sourcePath = id === null || id.includes('\0') ? null : await getProjectSourcePath(id);
+    // /<id>: the original recording; /<id>/stem/<part>: a part saved when it was separated.
+    const [id, kind, part, ...rest] = pathname.slice(1).split('/').map(decodePath);
+    const valid = id !== null && id !== undefined && !id.includes('\0') && rest.length === 0;
+    const sourcePath = !valid
+      ? null
+      : kind === undefined
+        ? await getProjectSourcePath(id)
+        : kind === 'stem' && part
+          ? await getProjectStemPath(id, part)
+          : null;
     if (!sourcePath) return notFound();
 
     let size: number;

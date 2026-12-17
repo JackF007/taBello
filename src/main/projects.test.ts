@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -38,13 +38,19 @@ describe('projects persistence and validation', () => {
         meter: '6/8',
         chords: true,
         techniques: true,
-        tempoChanges: true,
+        tempoMode: 'auto',
         transpose: 0,
         part: 'all',
         videoHand: true,
       }),
     ).toBe(true);
     expect(projects.isValidSettings({ instrument: 'piano' })).toBe(false);
+    const valid = { instrument: 'guitar', tuningId: null, tempo: null, capo: null, meter: null, chords: true, techniques: true, tempoMode: 'player', transpose: 0, part: 'all', videoHand: true };
+    expect(projects.isValidSettings(valid)).toBe(true);
+    expect(projects.isValidSettings({ ...valid, tempoMode: 'rubato' })).toBe(false);
+    expect(projects.isValidSettings({ ...valid, track: 'piano', trackTab: ['piano', 'bowed'] })).toBe(true);
+    expect(projects.isValidSettings({ ...valid, track: 'drums' })).toBe(false);
+    expect(projects.isValidSettings({ ...valid, trackTab: ['../x'] })).toBe(false);
     expect(projects.isValidNotes([{ start: 0, duration: 0.5, pitch: 64, velocity: 0.8 }])).toBe(true);
     expect(projects.isValidNotes([{ start: -1, duration: 0.5, pitch: 64, velocity: 0.8 }])).toBe(false);
     expect(projects.isValidVision({ version: 1, frames: 10, closeUps: 4, windows: [{ time: 1.5, low: 5, high: 8 }] })).toBe(true);
@@ -136,5 +142,60 @@ describe('projects persistence and validation', () => {
     expect(loaded?.metronome).toEqual(metronome);
     expect(loaded?.settings.tuningId).toBe('standard');
     expect(loaded?.settings.capo).toBe(0);
+  });
+
+  it('reads the tempo switch of earlier versions as a tempo mode', async () => {
+    const file = path.join(dataDir, 'old.wav');
+    await writeFile(file, Buffer.alloc(16));
+    for (const [tempoChanges, mode] of [[true, 'auto'], [false, 'steady']] as const) {
+      const summary = await projects.createProject({ sourcePath: file, instrument: 'guitar', notes: [], durationSeconds: 5 });
+      const metaFile = path.join(dataDir, 'projects', summary.id, 'meta.json');
+      const meta = JSON.parse(await readFile(metaFile, 'utf8')) as { settings: Record<string, unknown> };
+      delete meta.settings.tempoMode;
+      meta.settings.tempoChanges = tempoChanges;
+      await writeFile(metaFile, JSON.stringify(meta));
+      expect((await projects.getProject(summary.id))?.settings.tempoMode).toBe(mode);
+    }
+  });
+
+  it('keeps the separated parts as tracks, transcribed when asked', async () => {
+    const file = path.join(dataDir, 'band.wav');
+    await writeFile(file, Buffer.alloc(16));
+    const stems = path.join(dataDir, 'stems-tmp', 'job');
+    await mkdir(stems, { recursive: true });
+    for (const part of ['guitar', 'piano', 'bass']) await writeFile(path.join(stems, `${part}.flac`), Buffer.alloc(8));
+    const notes = [{ start: 0, duration: 0.5, pitch: 64, velocity: 0.8 }];
+    const bowed = [{ start: 1, duration: 1, pitch: 79, velocity: 0.6 }];
+    const summary = await projects.createProject({
+      sourcePath: file,
+      instrument: 'guitar',
+      notes,
+      durationSeconds: 5,
+      isolated: true,
+      stems: { dir: stems, parts: ['piano', 'guitar', 'bass'], main: 'guitar' },
+      bowed,
+    });
+    expect(summary.tracks).toEqual([
+      { id: 'guitar', main: true, transcribed: true, audio: true },
+      { id: 'bass', transcribed: false, audio: true },
+      { id: 'piano', transcribed: false, audio: true },
+      { id: 'bowed', transcribed: true, audio: false },
+    ]);
+    expect(await projects.getProjectStemPath(summary.id, 'piano')).toBe(path.join(dataDir, 'projects', summary.id, 'stems', 'piano.flac'));
+    // Only parts the project has, never a path.
+    expect(await projects.getProjectStemPath(summary.id, 'vocals')).toBeNull();
+    expect(await projects.getProjectStemPath(summary.id, '../meta')).toBeNull();
+    expect(await projects.getTrackNotes(summary.id, 'guitar')).toEqual(notes);
+    expect(await projects.getTrackNotes(summary.id, 'bowed')).toEqual(bowed);
+    expect(await projects.getTrackNotes(summary.id, 'piano')).toBeNull();
+
+    const pianoNotes = [{ start: 2, duration: 0.5, pitch: 72, velocity: 0.7 }];
+    const tracks = await projects.saveTrackNotes(summary.id, 'piano', pianoNotes);
+    expect(tracks?.find((t) => t.id === 'piano')?.transcribed).toBe(true);
+    expect(await projects.getTrackNotes(summary.id, 'piano')).toEqual(pianoNotes);
+    expect((await projects.getProject(summary.id))?.tracks).toEqual(tracks);
+    // The project's own track keeps the project's notes.
+    expect(await projects.saveTrackNotes(summary.id, 'guitar', pianoNotes)).toBeNull();
+    expect(await projects.saveTrackNotes(summary.id, 'vocals', pianoNotes)).toBeNull();
   });
 });
