@@ -188,3 +188,45 @@ describe('fingering like a guitar teacher', () => {
     expect(accuracy).toBeGreaterThanOrEqual(passage.minimum);
   });
 });
+
+describe('repeated patterns and chart shapes', () => {
+  const note = (start: number, pitch: number, duration: number): NoteEvent => ({ start, duration, pitch, velocity: 0.7 });
+  const options = { tuning: STANDARD, frets: 22, bpm: BPM, offset: 0 };
+
+  it('fingers an arpeggio the same way each time it comes back', () => {
+    // Am, C, Am, C: each bar the same picking over its chord, notes ringing to the end of the bar.
+    const bar = (index: number, pitches: number[]) =>
+      pitches.map((pitch, i) => note(index * 8 * EIGHTH + i * EIGHTH, pitch, (8 - i) * EIGHTH - 0.01));
+    const Am = [45, 52, 57, 60, 64, 60, 57, 52];
+    const C = [48, 52, 55, 60, 64, 60, 55, 52];
+    const notes = [...bar(0, Am), ...bar(1, C), ...bar(2, Am), ...bar(3, C)];
+    const { bars, bass } = arrange(notes, options);
+    // Where each note struck in the bar is played (both voices; not the notes held over).
+    const places = (b: number) =>
+      [...bars[b], ...(bass?.[b] ?? [])]
+        .flatMap((beat) => beat.notes.filter((n) => !n.tied).map((n) => `${n.string}:${n.fret}`))
+        .sort()
+        .join(' ');
+    expect(places(2)).toBe(places(0));
+    expect(places(3)).toBe(places(1));
+  });
+
+  it('comes back to an arpeggio in its first fingering after a phrase high on the neck', () => {
+    const arpeggio = [57, 62, 66, 69, 66, 62, 57, 62];
+    const high = [74, 76, 78, 79, 81, 79, 78, 76];
+    const bar = (index: number, pitches: number[]) => pitches.map((pitch, i) => note(index * 8 * EIGHTH + i * EIGHTH, pitch, EIGHTH - 0.01));
+    const { bars } = arrange([...bar(0, arpeggio), ...bar(1, high), ...bar(2, arpeggio)], options);
+    // (The last note leads into what follows: up the neck in the first bar, nowhere in the last.)
+    const places = (b: number) => bars[b].flatMap((beat) => beat.notes.map((n) => `${n.string}:${n.fret}`)).slice(0, -1).join(' ');
+    // Without the pattern, the hand would stay up the neck after the high phrase.
+    expect(places(2)).toBe(places(0));
+  });
+
+  it('keeps the open strings of an open chord', () => {
+    // Open C, strummed.
+    const chord = [48, 52, 55, 60, 64].map((pitch) => note(0, pitch, 4 * EIGHTH));
+    const { bars } = arrange(chord, options);
+    const frets = bars[0][0].notes.map((n) => n.fret).sort((a, b) => a - b);
+    expect(frets).toEqual([0, 0, 1, 2, 3]);
+  });
+});

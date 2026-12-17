@@ -43,7 +43,9 @@ test.beforeAll(async () => {
   // The separation model is not in the repository; with TABELLO_DEMUCS_MODEL set, isolation is tested too.
   if (process.env.TABELLO_DEMUCS_MODEL) {
     mkdirSync(path.join(dir, 'user-data', 'models'), { recursive: true });
-    copyFileSync(process.env.TABELLO_DEMUCS_MODEL, path.join(dir, 'user-data', 'models', 'htdemucs.onnx'));
+    // The six-part model (htdemucs_6s) or the four-part one of earlier versions, by its size.
+    const sixPart = statSync(process.env.TABELLO_DEMUCS_MODEL).size === 110_395_774;
+    copyFileSync(process.env.TABELLO_DEMUCS_MODEL, path.join(dir, 'user-data', 'models', sixPart ? 'htdemucs_6s.onnx' : 'htdemucs.onnx'));
   }
 
   // The tours of the first start are seen: the tests use the pages directly (one test shows them).
@@ -116,6 +118,18 @@ test('transcribes a video into a playable, exportable score', async () => {
   await expect(page.locator('#meter')).toHaveText('4/4');
   // A steady synthesized arpeggio: no tempo changes to follow.
   await expect(page.getByTestId('tempo-range')).toBeHidden();
+  // The tempo can follow the player beat by beat, or hold steady; Auto chooses.
+  await page.getByRole('button', { name: 'Tempo', exact: true }).click();
+  for (const mode of ['Auto', 'Steady', 'By section', 'Follow the player']) await expect(page.getByRole('menuitemradio', { name: new RegExp(`^${mode}`) })).toBeVisible();
+  await expect(page.getByTestId('tempo-mode-auto')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('tempo-mode-player').click();
+  await expect(page.getByTestId('tempo-mode-player')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('tempo-range')).toBeVisible();
+  await page.getByTestId('tempo-mode-steady').click();
+  await expect(page.getByTestId('tempo-range')).toBeHidden();
+  await page.getByTestId('tempo-mode-auto').click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
   // What the score shows is in one menu, which stays open while options are ticked.
   await page.getByRole('button', { name: 'Show in the score' }).click();
   const techniques = page.getByRole('menuitemcheckbox', { name: /Techniques/ });
@@ -426,6 +440,13 @@ test('transcribes a bundled sample', async () => {
   await page.getByRole('option', { name: 'Melody / lead' }).click();
   await expect(page.locator('#part')).toContainText('Melody / lead');
   await expect(page.locator('.at-surface')).toBeVisible();
+  // The recording plays everything: the page says so, and offers the transcription of the melody.
+  await expect(page.getByTestId('part-notice')).toHaveCount(0);
+  await page.getByRole('radio', { name: 'Original' }).click();
+  await expect(page.getByTestId('part-notice')).toBeVisible();
+  await page.getByTestId('part-notice').getByRole('button', { name: 'Hear the transcription' }).click();
+  await expect(page.getByTestId('part-notice')).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: 'Transcription' })).toHaveAttribute('aria-checked', 'true');
   await page.locator('#part').click();
   await page.getByRole('option', { name: 'Everything' }).click();
 
@@ -475,6 +496,15 @@ test('isolates the bass of the band sample', async () => {
   await expect(page.locator('#instrument')).toContainText('Bass');
   // Isolated: the kick drum no longer looks like notes below a 4-string bass.
   await expect(page.locator('#tuning')).toContainText('Standard (E A D G)');
+  // The other parts were kept: one is transcribed when opened, and read on its own score.
+  const tracks = page.getByTestId('track-list');
+  await expect(tracks).toBeVisible();
+  const other = tracks.getByRole('button').nth(1);
+  await other.click();
+  await expect(page.getByTestId('track-score')).toBeVisible({ timeout: 300_000 });
+  await expect(page.getByTestId('track-score').locator('.at-surface')).toBeVisible({ timeout: 60_000 });
+  await tracks.getByRole('button').first().click();
+  await expect(page.getByTestId('track-score')).toHaveCount(0);
 });
 
 test('offers to download the separation model', async () => {
@@ -496,6 +526,7 @@ test('offers to download the separation model', async () => {
   await page.locator('#isolate').click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Download the separation model');
+  await expect(dialog).toContainText('six parts');
   await expect(dialog).toContainText('personal and research use');
   await expect(dialog.getByRole('button', { name: 'Download' })).toBeVisible();
   // Closed with its button: Escape goes to whichever layer is on top (a toast still showing, a menu

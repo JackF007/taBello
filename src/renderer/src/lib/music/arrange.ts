@@ -4,7 +4,9 @@ import type { HandWindow, NoteEvent } from '../../../../shared/ipc';
 import type { Tuning } from '../../../../shared/instruments';
 import { METERS, type Meter, type MeterId } from '../../../../shared/meters';
 import { anchorBeat, beatGrid, constantGrid } from './tempo';
+import { patternGroups } from './patterns';
 import { detectKey } from './theory';
+import { matchVoicing } from './voicing';
 
 /** Durations are counted in ticks: 12 per quarter note, so both 16th notes (3) and triplets (4) are whole numbers. */
 const TICKS_PER_QUARTER = 12;
@@ -181,6 +183,11 @@ const SHIFT_IN_REST = 0.25;
 // A note quieter than this share of the chord's loudest may be left out, at this cost.
 const QUIET_NOTE = 0.8;
 const OPTIONAL_NOTE_COST = 8;
+// A chord struck in a chart shape (open, or a barre) is most likely played in that shape.
+const SHAPE_PREFERENCE = 1;
+// A bar repeating an earlier bar's pattern (an arpeggio, a strum) over the same chord: the same
+// fingering again, per group of notes.
+const PATTERN_PREFERENCE = 1;
 
 export function meterTicks(meter: Meter) {
   const beat = TICKS_PER_QUARTER * meter.quartersPerBeat;
@@ -873,11 +880,56 @@ export function arrange(notes: NoteEvent[], options: ArrangeOptions): Arrangemen
     sounding = Math.max(sounding, chord.endSlot);
     return rest;
   });
-  const { chosen, cost } = chooseFingerings(
+  // Preferences given below are left out of the arrangement's cost, which compares capos and
+  // tunings by how hard the notes are to play.
+  const preference = new WeakMap<Fingering, number>();
+  const prefer = (c: Fingering, amount: number): Fingering => {
+    const preferred = { ...c, cost: c.cost - amount };
+    preference.set(preferred, (preference.get(c) ?? 0) + amount);
+    return preferred;
+  };
+  // Chords in a chart shape: that shape (frets are relative to the capo, as the shapes are).
+  for (const entry of playable) {
+    if (entry.chord.pitches.length < 3) continue;
+    const shape = matchVoicing(
+      entry.chord.pitches.map((p) => p.pitch - capo),
+      options.tuning,
+      frets,
+    );
+    if (!shape) continue;
+    entry.candidates = entry.candidates.map((c) => (c.notes.every((n) => shape.frets[n.string] === n.fret) ? prefer(c, SHAPE_PREFERENCE) : c));
+  }
+  let { chosen, cost } = chooseFingerings(
     playable.map((p) => p.candidates),
     legatoInto,
     afterRest,
   );
+  // A pattern played again over the same chord is fingered as the first time: a second pass prefers,
+  // in each repeat, the fingering chosen for the same notes in the group's first bar.
+  const slotsPerBar = meter.slotsPerBeat * meter.beatsPerBar;
+  const patternEvents = playable.map(({ chord }) => ({
+    bar: Math.floor(chord.slot / slotsPerBar),
+    position: chord.slot - Math.floor(chord.slot / slotsPerBar) * slotsPerBar,
+    pitches: chord.pitches.map((p) => p.pitch),
+  }));
+  const groups = patternGroups(patternEvents);
+  if (groups.size > 0) {
+    const signature = (i: number) => `${patternEvents[i].position}:${[...patternEvents[i].pitches].sort((a, b) => a - b).join(',')}`;
+    const firstTime = new Map<string, Fingering>();
+    patternEvents.forEach((e, i) => {
+      if (groups.get(e.bar) === e.bar) firstTime.set(`${e.bar}|${signature(i)}`, chosen[i]);
+    });
+    const same = (a: Fingering, b: Fingering) => a.notes.length === b.notes.length && a.notes.every((n) => b.notes.some((m) => m.string === n.string && m.fret === n.fret));
+    let preferred = 0;
+    const lists = playable.map((entry, i) => {
+      const leader = groups.get(patternEvents[i].bar);
+      const first = leader === undefined || leader === patternEvents[i].bar ? undefined : firstTime.get(`${leader}|${signature(i)}`);
+      if (!first) return entry.candidates;
+      return entry.candidates.map((c) => (same(c, first) ? (preferred++, prefer(c, PATTERN_PREFERENCE)) : c));
+    });
+    if (preferred > 0) ({ chosen, cost } = chooseFingerings(lists, legatoInto, afterRest));
+  }
+  cost += chosen.reduce((sum, f) => sum + (preference.get(f) ?? 0), 0);
   droppedNotes += chosen.reduce((sum, f) => sum + (f.dropped ?? 0), 0);
   if (techniques) assignTechniques(notes, playable, chosen, legatoAttack);
 

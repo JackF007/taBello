@@ -18,6 +18,11 @@ interface ScoreViewProps {
   tex: string;
   /** The original recording, to play the score along with it. */
   media?: HTMLMediaElement | null;
+  /** The part of the recording written (a track saved when it was separated), to play along with it. */
+  trackMedia?: HTMLMediaElement | null;
+  /** What is heard, when the page decides it (with onSourceChange). */
+  source?: PlaybackSource;
+  onSourceChange?: (source: PlaybackSource) => void;
   /** Time in the recording, in seconds, where bar 1 starts. */
   mediaOffset?: number;
   /**
@@ -54,7 +59,9 @@ interface ScoreViewProps {
   toolbar?: ReactNode;
 }
 
-type Source = 'synth' | 'original';
+/** What is heard: the transcription (synthesized), the recording, or the part written alone. */
+export type PlaybackSource = 'synth' | 'original' | 'track';
+type Source = PlaybackSource;
 
 export interface NoteDrag {
   /** Where the note was taken: its head on the staff, or its number on the tab. */
@@ -136,14 +143,31 @@ interface Box {
  * Renders notation and tablature with alphaTab and plays it back, either with the bundled soundfont
  * or by following the original recording (cursor in sync, same speed and loop controls).
  */
-const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected = null, onNoteDrag, dragLabel, previewKey, editKey, neck, controls, toolbar }: ScoreViewProps) => {
+const ScoreView = ({
+  tex,
+  media = null,
+  trackMedia = null,
+  source: chosenSource,
+  onSourceChange,
+  mediaOffset = 0,
+  onNoteClick, selected = null, onNoteDrag, dragLabel, previewKey, editKey, neck, controls, toolbar }: ScoreViewProps) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickyRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const lensCloneRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef<AlphaTabApi | null>(null);
-  const [source, setSource] = useState<Source>('synth');
-  const isOriginal = source === 'original' && media !== null;
+  const [ownSource, setOwnSource] = useState<Source>('synth');
+  const source = chosenSource ?? ownSource;
+  const setSource = useCallback(
+    (next: Source) => {
+      setOwnSource(next);
+      onSourceChange?.(next);
+    },
+    [onSourceChange],
+  );
+  // The recording, or the track, the score follows (null: the transcription is synthesized).
+  const external = source === 'original' ? media : source === 'track' ? trackMedia : null;
+  const isOriginal = external !== null;
   const [isRendering, setIsRendering] = useState(true);
   /** The score whose notes are laid out (and where they are drawn is known). */
   const [laidOut, setLaidOut] = useState<string | null>(null);
@@ -177,11 +201,11 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
 
   // Reset source back to synth when original media becomes unavailable (e.g. while transposed).
   useEffect(() => {
-    if (!media && source === 'original') {
+    if (source !== 'synth' && !external) {
       setSource('synth');
       setNotice('Original audio is unavailable while transposed; playing the transcription instead.');
     }
-  }, [media, source]);
+  }, [external, source, setSource]);
 
   // Safely clone the score SVG node into the magnifier lens (no innerHTML / dangerouslySetInnerHTML).
   useEffect(() => {
@@ -287,7 +311,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
   // One alphaTab instance per sound source: switching player modes means a new player.
   useEffect(() => {
     if (!containerRef.current || !scrollRef.current) return;
-    const original = source === 'original' && media !== null;
+    const original = external !== null;
     setIsPlayerReady(false);
     setIsPlaying(false);
     setHasRange(false);
@@ -343,7 +367,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
       );
     });
     api.playerReady.on(() => {
-      if (original) (api.player!.output as synth.IExternalMediaSynthOutput).handler = createMediaHandler(media, () => offsetRef.current);
+      if (original) (api.player!.output as synth.IExternalMediaSynthOutput).handler = createMediaHandler(external, () => offsetRef.current);
       const { metronome: click, countIn: counting, loop: looping, speed: rate } = settingsRef.current;
       api.metronomeVolume = click && !original ? 1 : 0;
       api.countInVolume = counting && !original ? 1 : 0;
@@ -360,6 +384,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
       setIsPlaying(nowPlaying);
       // Never play the native media element over synth playback.
       if (nowPlaying && !original && media && !media.paused) media.pause();
+      if (nowPlaying && !original && trackMedia && !trackMedia.paused) trackMedia.pause();
       // The score follows the cursor once it plays: opened, it stays at its top (title, chord diagrams).
       // The page follows the line played (see followLine): alphaTab's own scrolling would measure
       // the whole page as its window.
@@ -394,9 +419,9 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
     // Follow the recording's clock: smoothly while it plays, and when it is paused or sought with
     // its own controls.
     const cleanups: (() => void)[] = [];
-    if (original) {
+    if (external) {
       const output = () => api.player?.output as synth.IExternalMediaSynthOutput | undefined;
-      const sync = () => output()?.updatePosition(mediaTimeToScore(media.currentTime, offsetRef.current, media.playbackRate));
+      const sync = () => output()?.updatePosition(mediaTimeToScore(external.currentTime, offsetRef.current, external.playbackRate));
       let frame = 0;
       const tick = () => {
         sync();
@@ -412,16 +437,16 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
         sync();
         if (api.playerState === synth.PlayerState.Playing) api.pause();
       };
-      media.addEventListener('play', onPlay);
-      media.addEventListener('pause', onPause);
-      media.addEventListener('seeked', sync);
+      external.addEventListener('play', onPlay);
+      external.addEventListener('pause', onPause);
+      external.addEventListener('seeked', sync);
       cleanups.push(() => {
         cancelAnimationFrame(frame);
-        media.removeEventListener('play', onPlay);
-        media.removeEventListener('pause', onPause);
-        media.removeEventListener('seeked', sync);
-        media.pause();
-        media.playbackRate = 1;
+        external.removeEventListener('play', onPlay);
+        external.removeEventListener('pause', onPause);
+        external.removeEventListener('seeked', sync);
+        external.pause();
+        external.playbackRate = 1;
       });
     } else if (media) {
       // If the user hits Play on the native <video>/<audio> while in synth mode, pause synth to avoid overlapping audio.
@@ -436,7 +461,7 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
       api.destroy();
       apiRef.current = null;
     };
-  }, [source, media, updateHighlight, playSelected, followLine]);
+  }, [source, external, media, trackMedia, updateHighlight, playSelected, followLine]);
 
   useEffect(() => {
     const api = apiRef.current;
@@ -808,10 +833,10 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
         {controls}
         <Equalizer active={isPlaying} className="h-4 ml-0.5" />
         <div className="flex flex-wrap items-center gap-1.5 ml-auto text-xs text-muted-foreground">
-          {media && (
+          {(media || trackMedia) && (
             <ToggleGroup
               type="single"
-              value={isOriginal ? 'original' : 'synth'}
+              value={isOriginal ? source : 'synth'}
               onValueChange={(value) => value && setSource(value as Source)}
               aria-label="Sound"
               className="rounded-full border p-0.5"
@@ -819,9 +844,16 @@ const ScoreView = ({ tex, media = null, mediaOffset = 0, onNoteClick, selected =
               <ToggleGroupItem value="synth" className="h-7 rounded-full px-2.5 text-xs" title="Hear the transcription">
                 Transcription
               </ToggleGroupItem>
-              <ToggleGroupItem value="original" className="h-7 rounded-full px-2.5 text-xs" title="Hear the original recording, with the score following it">
-                <AudioLines className="h-3.5 w-3.5 mr-1" /> Original
-              </ToggleGroupItem>
+              {media && (
+                <ToggleGroupItem value="original" className="h-7 rounded-full px-2.5 text-xs" title="Hear the original recording, with the score following it">
+                  <AudioLines className="h-3.5 w-3.5 mr-1" /> Original
+                </ToggleGroupItem>
+              )}
+              {trackMedia && (
+                <ToggleGroupItem value="track" className="h-7 rounded-full px-2.5 text-xs" title="Hear this part alone, as separated from the recording, with the score following it">
+                  <AudioLines className="h-3.5 w-3.5 mr-1" /> Track
+                </ToggleGroupItem>
+              )}
             </ToggleGroup>
           )}
           <Select value={speed} onValueChange={changeSpeed}>
