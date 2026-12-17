@@ -4,9 +4,11 @@
 //
 // For each note, the energy at its fundamental and second harmonic is followed in 46 ms windows
 // every 10 ms. A note is bowed when it takes 80 ms or more to come within 3 dB of its peak, and
-// rises 6 dB or more after its first 20 ms. Measured on real recordings: 1.8% of GuitarSet's
-// plucked notes pass (false alarms), 57% of NSynth's acoustic string notes, and on a violin and
-// guitar duet 2.4% of the guitar-only introduction against 12.5% of a passage with the violin.
+// rises 6 dB or more after its first 20 ms, and is not struck with other notes (a chord). Measured
+// on real recordings (before the chord rule): 1.8% of GuitarSet's plucked notes pass (false alarms),
+// 57% of NSynth's acoustic string notes, and on a violin and guitar duet 2.4% of the guitar-only
+// introduction against 12.5% of a passage with the violin. This catches few of a violin's notes:
+// fast passages, with no swell, stay with the guitar.
 import type { NoteEvent } from '../../shared/ipc';
 
 const WINDOW_SECONDS = 0.046;
@@ -20,6 +22,12 @@ const BOWED_RISE_DB = 6;
  */
 const MIN_BOWED_SHARE = 0.05;
 const MIN_BOWED_NOTES = 20;
+/**
+ * Notes starting within this time of another are struck together: a chord. A violin plays one note
+ * at a time, whereas a strummed guitar's chord can bloom like a bowed note (on GuitarSet's strummed
+ * rock accompaniments, most notes taken for bowed were in chords).
+ */
+const TOGETHER_SECONDS = 0.04;
 
 /** The note's energy (dB) at its fundamental and octave, from 50 ms before it to its end. */
 function envelope(audio: Float32Array, sampleRate: number, note: NoteEvent): { times: number[]; levels: number[] } {
@@ -78,7 +86,11 @@ export function isBowed(audio: Float32Array, sampleRate: number, note: NoteEvent
  * it). When too few notes are bowed to be a second instrument, every note stays plucked.
  */
 export function splitBowed(audio: Float32Array, sampleRate: number, notes: NoteEvent[]): { plucked: NoteEvent[]; bowed: NoteEvent[] } {
-  const bowed = new Set(notes.filter((note) => isBowed(audio, sampleRate, note)));
+  const order = [...notes].sort((a, b) => a.start - b.start);
+  const alone = new Set(
+    order.filter((note, i) => (i === 0 || note.start - order[i - 1].start >= TOGETHER_SECONDS) && (i === order.length - 1 || order[i + 1].start - note.start >= TOGETHER_SECONDS)),
+  );
+  const bowed = new Set(notes.filter((note) => alone.has(note) && isBowed(audio, sampleRate, note)));
   if (bowed.size < MIN_BOWED_NOTES || bowed.size < notes.length * MIN_BOWED_SHARE) return { plucked: notes, bowed: [] };
   return { plucked: notes.filter((n) => !bowed.has(n)), bowed: notes.filter((n) => bowed.has(n)) };
 }

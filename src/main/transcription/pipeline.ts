@@ -374,6 +374,35 @@ export function removeHarmonics(notes: NoteEvent[]): NoteEvent[] {
   );
 }
 
+// Notes heard in the shadow of one still ringing (measured on GuitarSet): an overtone of it that
+// Basic Pitch only inferred (no onset of its own), or a much quieter note a step or two from it.
+const SHADOW_OVERTONE_ONSET = 0.5;
+const SHADOW_NEIGHBOUR_ONSET = 0.8;
+const SHADOW_NEIGHBOUR_LOUDNESS = 0.7;
+
+/**
+ * Drops notes that only echo a note already ringing: an octave, octave and fifth or two octaves
+ * above it, starting after it without an onset of their own; or a semitone or two from it, much
+ * quieter and weakly started (the pitch of a ringing string read a little off).
+ */
+export function dropShadowNotes(notes: NoteEvent[]): NoteEvent[] {
+  const ringing = (note: NoteEvent, host: NoteEvent) => host !== note && host.start <= note.start && note.start < host.start + host.duration;
+  return notes.filter((note) => {
+    const onset = note.onset ?? 1;
+    const overtone =
+      onset < SHADOW_OVERTONE_ONSET &&
+      notes.some((host) => ringing(note, host) && note.start - host.start >= 0.05 && HARMONIC_INTERVALS.has(note.pitch - host.pitch));
+    if (overtone) return false;
+    const neighbour =
+      onset < SHADOW_NEIGHBOUR_ONSET &&
+      notes.some((host) => {
+        const interval = Math.abs(note.pitch - host.pitch);
+        return ringing(note, host) && interval >= 1 && interval <= 2 && note.velocity < host.velocity * SHADOW_NEIGHBOUR_LOUDNESS;
+      });
+    return !neighbour;
+  });
+}
+
 /** Runs polyphonic pitch detection on mono 22.05 kHz audio. */
 export async function detectNotes(recording: Float32Array, options: DetectNotesOptions): Promise<NoteEvent[]> {
   return notesFromActivations(await modelActivations(recording, options), options);
@@ -531,7 +560,7 @@ export function notesFromActivations(
     })
     .sort((a, b) => a.start - b.start || a.pitch - b.pitch);
   // Overtones are checked again once the notes they belong to have their full length.
-  return dropStrayNotes(hammersFromBends(mergeBends(alignInferredOnsets(removeHarmonics(mergeRetriggeredNotes(dropPreEchoes(removeHarmonics(notes)), repicked)))))).sort(
+  return dropShadowNotes(dropStrayNotes(hammersFromBends(mergeBends(alignInferredOnsets(removeHarmonics(mergeRetriggeredNotes(dropPreEchoes(removeHarmonics(notes)), repicked))))))).sort(
     (a, b) => a.start - b.start || a.pitch - b.pitch,
   );
 }

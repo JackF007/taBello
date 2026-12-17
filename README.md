@@ -17,7 +17,7 @@ no upload.
 
 - 🎸 **Tab and notation** for guitar, bass and ukulele, with tempo, key, time signature, tuning, capo and
   chord names detected for you.
-- 🎛️ **Isolate an instrument from a band** recording before transcribing it.
+- 🎛️ **Isolate an instrument from a band** recording before transcribing it; the other parts (bass, piano, vocals…) are kept as tracks to read and hear.
 - ✋ **Watches videos smartly**: tracks the fretting hand on the neck so notes are written where they are
   actually played — and when a lesson shows its tab on screen, **reads and prioritizes that tab**
   automatically, synchronized to the real audio tempo and beats.
@@ -51,7 +51,7 @@ A **Mac** build is coming; meanwhile, run it [from source](#contributing).
 
 ## How to use it
 
-1. **Pick your instrument** — turn on **Isolate** for a full band recording (prompts a one-time ~98 MB model download).
+1. **Pick your instrument** — turn on **Isolate** for a full band recording (prompts a one-time ~110 MB model download).
 2. **Drop a recording** (MP3, WAV, FLAC, M4A, MP4, MOV, MKV… up to 15 minutes, or 10 minutes with *Isolate*), or **Try** a sample.
 3. **Check it and fix it.** The chips at the top show what was detected (✦): click one only if a guess
    is wrong. Press **Play**, or **Original** to hear the recording with the score following it. Click a
@@ -68,7 +68,7 @@ Keys: `Space` play/pause · `←/→` select note · `↑/↓` a semitone · `Al
 - Rhythms are written on a 16th-note grid; very fast runs and dense chords can lose notes, and two
   guitars playing chords together are heard as one.
 - **Private**: your audio never leaves your computer. TaBello goes online only when you opt in to
-  download its separation model (~98 MB, once) and to check GitHub for new versions (which you can turn off).
+  download its separation model (~110 MB, once) and to check GitHub for new versions (which you can turn off).
 
 ## Under the hood
 

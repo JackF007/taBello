@@ -21,11 +21,23 @@ responsive, and cancelling simply ends the process.
    22.05 kHz, the rate Basic Pitch expects (`pipeline.ts`). Recordings are limited to 15 minutes
    (10 when isolating an instrument).
 2. **Isolating an instrument** (optional, *Isolate*). [Demucs](https://github.com/facebookresearch/demucs)
-   (htdemucs, Meta) splits a band recording into drums, bass, vocals and the rest; only the stem
-   asked for is rebuilt (`separation/demucs.ts`). It runs on ONNX Runtime's WebAssembly backend in
-   7.8-second stereo chunks at 44.1 kHz. The model (174 MB) is not shipped with the app because of
-   its licence: it is downloaded once, or imported by hand, and its SHA-256 is checked before use
-   (`separation/model.ts`).
+   (htdemucs_6s, Meta) splits a band recording into six parts: drums, bass, vocals, guitar, piano
+   and the rest (`separation/demucs.ts`). It runs on ONNX Runtime's WebAssembly backend in
+   7.8-second stereo chunks at 44.1 kHz; the parts come out chunk by chunk, so memory holds one
+   chunk per part. The part of the instrument chosen is transcribed; every pitched part (not the
+   drums) is saved with the project as FLAC (`stems.ts`), to open later as a **track** of its own
+   without separating again. Parts much quieter than the mix are not kept. The model (110 MB, the
+   fp32 ONNX export of the `unblend` project) is not shipped with the app because of its licence:
+   it is downloaded once, or imported by hand, and its SHA-256 is checked before use
+   (`separation/model.ts`). The four-part htdemucs of earlier versions (174 MB, no guitar or piano
+   part) keeps working when it is the one installed.
+   - **A violin with a guitar.** No separation model has a part for the violin: htdemucs_6s keeps
+     it in the guitar part. Its notes are told apart one by one (`bowed.ts`): a plucked string is
+     loudest at once, a bowed one swells in. A note that takes 80 ms or more to come within 3 dB of
+     its peak and rises 6 dB or more after its first 20 ms is taken for bowed; when at least 5% of
+     the notes (and 20) are, they go to a *Bowed (violin)* track. This is a weak filter: on a
+     violin and guitar duet it catches about one violin note in eight, and takes about 2% of a
+     guitar's notes for bowed.
 3. **Metronome.** A click track is the same sound repeated on every beat, so it can be recognised and
    subtracted (`metronome.ts`). Its clicks also give the exact beats and, with accents, the bars.
 4. **Note detection.** Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch-ts) (a small
@@ -33,7 +45,7 @@ responsive, and cancelling simply ends the process.
    each pitch is to sound and to start. Notes are read from these with thresholds set by the
    *Sensitivity* chosen (Strict, Balanced, Sensitive) and a minimum length of about 130 ms.
 5. **Clean-up.** The raw notes are corrected for Basic Pitch's known habits (`pipeline.ts`): notes
-   re-triggered while still ringing are merged back, low notes heard just before they are plucked
+   re-triggered while still ringing are merged back (a held note stays one note), low notes heard just before they are plucked
    are dropped, late notes of a strummed chord are moved back onto it, harmonics (overtones taken
    for notes) are removed, and short, isolated noises are dropped.
 6. **Techniques** (`articulation.ts`). The pitch contour of each note shows bends (and releases),
@@ -88,9 +100,13 @@ whenever it agrees with the recording.
 Plain TypeScript, with unit tests for each step.
 
 - **Tempo** (`theory.ts`, `tempo.ts`). First the beat length that best lines up the note starts,
-  then a dynamic-programming beat tracker (Ellis, 2007) follows the beats; the tempo is said to change only
-  where local tempos differ by 6% or more. With a metronome, its clicks are the beats. *Half* and
-  *Double* in the tempo chip fix the usual octave errors.
+  then a dynamic-programming beat tracker (Ellis, 2007) follows the beats. The tempo chip offers
+  four modes: *Steady* (one tempo), *By section* (a tempo that changes only where local tempos,
+  over 8 beats, differ by 6% or more), *Follow the player* (beat by beat, each tracked beat averaged
+  with its neighbours: for a piece played freely) and *Auto*, which follows the player when more
+  than a quarter of the 4-beat stretches differ by over 8% from those around them, and goes by
+  section otherwise. With a metronome, its clicks are the beats. *Half* and *Double* fix the usual
+  octave errors.
 - **Meter** (`theory.ts`). 3/4 when accents (loud notes, bass notes, long notes) repeat every three
   beats rather than four; a triplet feel when notes fit thirds of a beat. Bar lines fall on the
   accents. 6/8 and unusual meters are picked by hand.
@@ -101,14 +117,24 @@ Plain TypeScript, with unit tests for each step.
   *half*…) is kept as is.
 - **Melody and accompaniment** (`parts.ts`). The line on top is followed as a listener would: mostly
   the highest note, moving smoothly, held or bent more than the notes around it. *Part* writes one
-  of the two, or both.
+  of the two, or both. It is offered only when the notes hold both (each at least 15% of them); as
+  the recording cannot play one part alone, the page says so when it plays, and offers the
+  transcription instead.
+- **Tracks** (`TrackList.tsx`, `guitarPart.ts`). The other parts of a separated recording open on
+  their own score, sharing the project's tempo, bars and key: the bass as bass tab, the guitar as
+  guitar tab, piano, voice, the rest and the bowed notes on a staff (or as guitar tab, moved by
+  octaves onto the neck, chords thinned to six strings keeping their top and bottom). Each can be
+  heard alone, the video following it muted. Edits stay with the project's own notes.
 - **Tuning and capo** (`arrange.ts`). Only changes a guitarist would make for the piece are proposed:
   lowering every string alike (half a step down) when it turns an awkward key into open shapes, or a
   capo when the chord shapes become clearly easier. Other tunings are chosen in their chip.
 - **Fingering** (`arrange.ts`). For each note or chord, every string/fret combination is scored by
   how easy it is to reach from the previous one (hand moves, stretches, open strings, staying in
   position for a lead line), and a Viterbi search finds the easiest path through the whole piece. Bent or shaken notes need
-  a fretted string. Where the video saw the hand, positions under it are preferred.
+  a fretted string. Where the video saw the hand, positions under it are preferred. Notes struck
+  together in a chart shape (an open chord, an E- or A-shape barre) prefer that shape
+  (`voicing.ts`), and a bar repeating an earlier bar's pattern over the same chord (an arpeggio, a
+  strum) prefers the fingering it had then (`patterns.ts`).
 - **Chords** (`theory.ts`, `voicing.ts`). Notes sounding together are named (Am, G7, C/G…); the
   diagrams at the top use standard shapes on the current tuning.
 - **Notation** (`export.ts`). Everything is written as [alphaTex](https://alphatab.net/docs/alphatex/introduction),
