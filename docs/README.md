@@ -8,5 +8,7 @@ To use TaBello, the [README](../README.md) and the tips shown at the first start
   how a video of the hand guides where notes are written.
 - **[Architecture](architecture.md)** — the processes and how they talk, the security model, what is
   stored on disk and where, and the export formats.
+- **[Design documents](designs/README.md)** — proposals for larger changes, with their goals,
+  measurements and implementation plans.
 
 Contributing: see [CONTRIBUTING.md](../CONTRIBUTING.md).
