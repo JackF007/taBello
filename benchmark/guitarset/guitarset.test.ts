@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { INSTRUMENTS } from '../../src/shared/instruments';
 import { arrange } from '../../src/renderer/src/lib/music/arrange';
 import { parseJams, type ReferenceNote } from './jams';
-import { matchNotes, noteScores, stringAccuracy } from './metrics';
+import { chordAccuracy, chordFamily, fragmentation, matchNotes, noteScores, offsetScores, rhythmError, stringAccuracy, unmatchedKinds, writtenTimes } from './metrics';
 import { benchmarkTrack } from './run';
 
 const note = (start: number, pitch: number, string = 0): ReferenceNote => ({ start, duration: 0.4, pitch, velocity: 1, string });
@@ -56,6 +56,60 @@ describe('metrics', () => {
       tuning: guitar.tunings[0].strings, frets: guitar.frets, bpm: 120, offset: 0,
     });
     expect(stringAccuracy(reference, arrangement, [[0, 0], [1, 1]])).toBe(0.5);
+  });
+});
+
+describe('quality metrics', () => {
+  const guitar = INSTRUMENTS.guitar;
+  const arrangeAt = (notes: ReferenceNote[], bpm = 120) =>
+    arrange(notes.map(({ string: _s, ...n }) => n), { tuning: guitar.tunings[0].strings, frets: guitar.frets, bpm, offset: 0 });
+
+  it('counts a held note heard as three as fragmentation 3', () => {
+    const reference = [{ ...note(0, 60), duration: 1.5 }, note(2, 64)];
+    const estimate = [note(0, 60), note(0.5, 60), note(1, 60), note(2, 64)];
+    expect(fragmentation(reference, estimate)).toBe(2); // (3 + 1) / 2
+    expect(fragmentation(reference, [note(0, 61)])).toBe(0);
+  });
+
+  it('needs the end of a note to be in time as well, with offsets', () => {
+    const reference = [{ ...note(0, 60), duration: 1 }];
+    expect(offsetScores(reference, [{ ...note(0.01, 60), duration: 0.85 }]).f1).toBe(1);
+    expect(offsetScores(reference, [{ ...note(0.01, 60), duration: 0.3 }]).f1).toBe(0);
+  });
+
+  it('tells why a detected note matches no labelled note', () => {
+    const reference = [{ ...note(0, 60), duration: 2 }];
+    const estimate = [note(0, 60), note(0.8, 60), note(0.5, 62), note(0.6, 72), note(3, 50)];
+    expect(unmatchedKinds(reference, estimate, matchNotes(reference, estimate))).toEqual({ restart: 1, neighbour: 1, overtone: 1, noise: 1 });
+  });
+
+  it('measures how far written notes are from where they were played', () => {
+    // At 120 BPM a 16th note is 125 ms: a note played 40 ms late is written on the beat.
+    const reference = [note(0, 60), note(0.54, 62), note(1, 64), note(1.5, 65)];
+    const arrangement = arrangeAt(reference);
+    const times = writtenTimes(arrangement);
+    expect(times.get(1)).toBeCloseTo(0.5, 2);
+    expect(rhythmError(reference, arrangement, reference.map((_, i) => [i, i]))).toBeCloseTo(0, 2);
+  });
+
+  it('reads chord names of both spellings by root and family', () => {
+    expect(chordFamily('A:min7')).toEqual({ root: 9, family: 'min' });
+    expect(chordFamily('Am7')).toEqual({ root: 9, family: 'min' });
+    expect(chordFamily('G:7')).toEqual({ root: 7, family: 'maj' });
+    expect(chordFamily('C/G')).toEqual({ root: 0, family: 'maj' });
+    expect(chordFamily('Bb:maj')).toEqual({ root: 10, family: 'maj' });
+    expect(chordFamily('B:hdim7')).toEqual({ root: 11, family: 'dim' });
+    expect(chordFamily('F♯m')).toEqual({ root: 6, family: 'min' });
+    expect(chordFamily('N')).toBeNull();
+  });
+
+  it('scores the chord named on each beat against the labelled one', () => {
+    const reference = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5].map((t) => note(t, 57));
+    const arrangement = arrangeAt(reference);
+    // Bar 1 named Am (right), bar 2 named C while an Am is labelled (wrong).
+    const labels = arrangement.bars.map((beats, bar) => beats.map((_, i) => (i === 0 ? { name: bar === 0 ? 'Am' : 'C' } : null)));
+    const chords = [{ start: 0, end: 4, label: 'A:min' }];
+    expect(chordAccuracy(chords, arrangement, labels)).toBeCloseTo(0.5, 1);
   });
 });
 
