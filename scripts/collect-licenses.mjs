@@ -41,6 +41,7 @@ const PACKAGES = [
   'tailwind-merge',
   'tailwindcss',
   'tailwindcss-animate',
+  'three',
 ];
 
 const EXTRA_FILES = [

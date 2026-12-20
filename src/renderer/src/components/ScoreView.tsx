@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlphaTabApi, LayoutMode, LogLevel, model, NotationElement, PlayerMode, ScrollMode, synth } from '@coderline/alphatab';
-import { AudioLines, Guitar, Hourglass, Loader2, Pause, Play, Repeat, Square, Timer, X, ZoomIn } from 'lucide-react';
+import { AudioLines, ChevronLeft, ChevronRight, FlipHorizontal2, Guitar, Hourglass, Loader2, Pause, Play, Repeat, RotateCcw, Square, Timer, X, ZoomIn } from 'lucide-react';
 import Equalizer from '@/components/Equalizer';
 import Fretboard, { type FretboardNote } from '@/components/Fretboard';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { formatDuration } from '@/lib/format';
 import type { NoteLocation } from '@/lib/music/edit';
 import { createMediaHandler, mediaTimeToScore } from '@/lib/playAlong';
+import { adjacentAttack, loopRange, trainingRate, type Attack, type LoopPoint } from '@/lib/music/practice';
+import { alphaTexPitch } from '@/lib/music/theory';
 import { isOverlayOpen } from '@/lib/overlay';
+
+import type { InstrumentId } from '../../../shared/instruments';
+
+const Instrument3D = lazy(() => import('./Instrument3D'));
 
 interface ScoreViewProps {
   /** alphaTex source of the score to render. */
@@ -52,7 +58,7 @@ interface ScoreViewProps {
    * first. With a note selected, `alternatives` are the other places it can be played (frets from
    * the nut), and picking one calls `onPick` with its string.
    */
-  neck?: { strings: string[]; capo: number; frets: number; alternatives?: { string: number; fret: number }[]; onPick?: (string: number) => void };
+  neck?: { instrument: InstrumentId; tuning: number[]; strings: string[]; capo: number; frets: number; alternatives?: { string: number; fret: number }[]; onPick?: (string: number) => void };
   /** Extra controls for the transport bar. */
   controls?: ReactNode;
   /** An extra toolbar row below the transport bar. */
@@ -182,7 +188,19 @@ const ScoreView = ({
   const [chosen, setChosen] = useState<FretboardNote | null>(null);
   const [loop, setLoop] = useState(false);
   const [hasRange, setHasRange] = useState(false);
+  const [in3D, setIn3D] = useState(false);
+  const [full, setFull] = useState(false);
+  const [flipped, setFlipped] = useState(false);
+  const [resetView, setResetView] = useState(0);
+  const [followFrets, setFollowFrets] = useState(false);
+  const [markers, setMarkers] = useState<{ a: LoopPoint; b?: LoopPoint } | null>(null);
+  const resume = useRef<{ tex: string; tick: number; range: AlphaTabApi['playbackRange']; playing: boolean } | null>(null);
   const [speed, setSpeed] = useState('1');
+  const [training, setTraining] = useState(false);
+  const [passes, setPasses] = useState(0);
+  const [attacks, setAttacks] = useState<Attack[]>([]);
+  const [cursorTick, setCursorTick] = useState(0);
+  const [phrase, setPhrase] = useState<AlphaTabApi['playbackRange']>(null);
   const [zoom, setZoom] = useState(String(SCALE));
   const [position, setPosition] = useState({ currentMs: 0, endMs: 0, currentBar: 1, totalBars: 1 });
   const [error, setError] = useState<string | null>(null);
@@ -198,6 +216,11 @@ const ScoreView = ({
   const lensRef = useRef<typeof lens>(null);
   const [target, setTarget] = useState<Box | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const fallbackToNeck = useCallback(() => {
+    setIn3D(false);
+    setNotice('3D needs WebGL 2. You can keep playing in 2D.');
+  }, []);
 
   // Reset source back to synth when original media becomes unavailable (e.g. while transposed).
   useEffect(() => {
@@ -255,8 +278,8 @@ const ScoreView = ({
   const neckRef = useRef(neck);
   neckRef.current = neck;
   selectedRef.current = selected;
-  const settingsRef = useRef({ metronome, countIn, loop, speed, zoom });
-  settingsRef.current = { metronome, countIn, loop, speed, zoom };
+  const settingsRef = useRef({ metronome, countIn, loop, speed, zoom, training });
+  settingsRef.current = { metronome, countIn, loop, speed, zoom, training };
 
   const updateHighlight = useCallback(() => {
     const api = apiRef.current;
@@ -314,6 +337,8 @@ const ScoreView = ({
     const original = external !== null;
     setIsPlayerReady(false);
     setIsPlaying(false);
+    let previous = resume.current;
+    resume.current = null;
     setHasRange(false);
     // Relative paths: assets are bundled in public/assets and served from the app's own origin.
     const api = new AlphaTabApi(containerRef.current, {
@@ -349,6 +374,23 @@ const ScoreView = ({
     });
     api.scoreLoaded.on((score) => {
       colorTabByString(score);
+      // Merge the voices once per score, so stepping a fingerstyle passage moves
+      // bass and melody together, regardless of ties or rests in either voice.
+      const byTick = new Map<number, Attack['notes']>();
+      if (neckRef.current) {
+        for (const bar of score.tracks[0]?.staves[0]?.bars ?? []) {
+          for (const voice of bar.voices) for (const beat of voice.beats) {
+            for (const n of beat.notes) {
+              if (n.isTieDestination || n.string <= 0) continue;
+              const tick = beat.absolutePlaybackStart;
+              const notes = byTick.get(tick) ?? [];
+              notes.push({ string: n.string - 1, fret: n.fret + neckRef.current.capo });
+              byTick.set(tick, notes);
+            }
+          }
+        }
+      }
+      setAttacks(Array.from(byTick, ([tick, notes]) => ({ tick, notes })).sort((a, b) => a.tick - b.tick));
       setPosition((p) => ({ ...p, totalBars: Math.max(1, score.masterBars.length) }));
     });
     api.renderStarted.on(() => setIsRendering(true));
@@ -359,7 +401,17 @@ const ScoreView = ({
       setIsRendering(false);
       setLaidOut(loadedTexRef.current);
     });
+    api.playerFinished.on(() => {
+      if (apiRef.current !== api || !api.isLooping || !settingsRef.current.training) return;
+      const rate = trainingRate(api.playbackSpeed);
+      setPasses((n) => n + 1);
+      if (rate !== api.playbackSpeed) {
+        api.playbackSpeed = rate;
+        setSpeed(String(rate));
+      }
+    });
     api.playerPositionChanged.on((e) => {
+      if (e.isSeek) setCursorTick(e.currentTick);
       setPosition((prev) =>
         Math.abs(prev.currentMs - e.currentTime) < 120 && prev.endMs === e.endTime
           ? prev
@@ -374,6 +426,14 @@ const ScoreView = ({
       api.isLooping = looping;
       api.playbackSpeed = Number(rate);
       setIsPlayerReady(true);
+      // A source switch rebuilds alphaTab. Keep the musical position, independent
+      // of playback speed, tempo changes and the recording's lead-in.
+      if (previous && previous.tex === loadedTexRef.current && apiRef.current === api) {
+        if (previous.range) api.playbackRange = previous.range;
+        api.tickPosition = previous.tick;
+        if (previous.playing && !pendingPreviewRef.current) api.play();
+      }
+      previous = null;
       if (pendingPreviewRef.current && !original) {
         pendingPreviewRef.current = false;
         playSelected(api);
@@ -393,6 +453,7 @@ const ScoreView = ({
     // The notes under the cursor, for the neck: a picked note bright, a tied one still ringing.
     api.activeBeatsChanged.on(({ activeBeats }) => {
       if (activeBeats[0]) {
+        setCursorTick(Math.max(...activeBeats.map((b) => b.absolutePlaybackStart)));
         const barNum = activeBeats[0].voice.bar.index + 1;
         setPosition((prev) => (prev.currentBar === barNum ? prev : { ...prev, currentBar: barNum }));
         if (api.playerState === synth.PlayerState.Playing) followLine(api, activeBeats[0]);
@@ -404,7 +465,16 @@ const ScoreView = ({
           .flatMap((beat) => beat.notes.map((n) => ({ string: n.string - 1, fret: n.fret + capo, ringing: n.isTieDestination }))),
       );
     });
-    api.playbackRangeChanged.on((e) => setHasRange(e.playbackRange !== null));
+    api.playbackRangeChanged.on(({ playbackRange }) => {
+      if (apiRef.current !== api) return;
+      setHasRange(playbackRange !== null);
+      setPhrase(playbackRange);
+      // Selecting bars directly in the score supersedes A/B.
+      setMarkers((m) => {
+        if (!m || !playbackRange) return m?.b ? null : m;
+        return m.a.tick === playbackRange.startTick && m.b?.tick === playbackRange.endTick ? m : null;
+      });
+    });
     api.error.on((e) => {
       console.error('alphaTab error', e);
       setError(e.message);
@@ -457,6 +527,12 @@ const ScoreView = ({
       cleanups.push(() => media.removeEventListener('play', onNativePlay));
     }
     return () => {
+      if (api.player && loadedTexRef.current && api.endTick > 0) {
+        resume.current = {
+          tex: loadedTexRef.current, tick: api.tickPosition, range: api.playbackRange,
+          playing: api.playerState === synth.PlayerState.Playing,
+        };
+      }
       cleanups.forEach((cleanup) => cleanup());
       api.destroy();
       apiRef.current = null;
@@ -467,7 +543,17 @@ const ScoreView = ({
     const api = apiRef.current;
     if (!api || tex === loadedTexRef.current) return;
     setError(null);
+    if (api.playbackRange) {
+      api.isLooping = false;
+      setLoop(false);
+    }
     api.stop();
+    setTraining(false);
+    setCursorTick(0);
+    setPhrase(null);
+    setMarkers(null);
+    setHasRange(false);
+    api.playbackRange = null;
     setPlaying([]);
     loadedTexRef.current = tex;
     api.tex(tex);
@@ -698,6 +784,7 @@ const ScoreView = ({
 
   const toggleLoop = (on: boolean) => {
     setLoop(on);
+    if (!on) setTraining(false);
     if (apiRef.current) apiRef.current.isLooping = on;
   };
 
@@ -706,10 +793,74 @@ const ScoreView = ({
     if (!api) return;
     api.playbackRange = null;
     api.clearPlaybackRangeHighlight();
+    setMarkers(null);
+    toggleLoop(false);
     setHasRange(false);
   };
 
+  const markLoop = (end: boolean) => {
+    const api = apiRef.current;
+    if (!api || api.endTime <= 0) return;
+    const point = { tick: Math.max(0, Math.round(api.tickPosition)), ratio: Math.max(0, Math.min(1, api.timePosition / api.endTime)) };
+    if (!end || !markers) {
+      clearRange();
+      setMarkers({ a: point });
+      return;
+    }
+    const range = loopRange(markers.a, point);
+    if (!range) {
+      setNotice('Move the cursor at least a sixteenth note past A, then set B.');
+      return;
+    }
+    setNotice(null);
+    setMarkers({ a: markers.a, b: point });
+    api.playbackRange = range;
+    api.tickPosition = range.startTick;
+    toggleLoop(true);
+  };
+
+  const loopBar = () => {
+    const api = apiRef.current;
+    const bar = api?.score?.masterBars[position.currentBar - 1];
+    if (!api || !bar || !api.tickCache) return;
+    const { start, end } = api.tickCache.getMasterBar(bar);
+    if (end <= start) return;
+    setMarkers(null);
+    setPasses(0);
+    api.playbackRange = { startTick: start, endTick: end };
+    api.tickPosition = start;
+    toggleLoop(true);
+  };
+
+  const toggleTraining = (on: boolean) => {
+    const api = apiRef.current;
+    if (!api) return;
+    setTraining(on);
+    if (!on) return;
+    setPasses(0);
+    const rate = trainingRate(Number(speed), true);
+    api.playbackSpeed = rate;
+    setSpeed(String(rate));
+    api.tickPosition = api.playbackRange?.startTick ?? 0;
+  };
+
+  const activeRange = loop ? phrase : null;
+  const previousAttack = adjacentAttack(attacks, cursorTick, -1, activeRange);
+  const nextAttack = adjacentAttack(attacks, cursorTick, 1, activeRange);
+  const stepTo = (attack: Attack | null) => {
+    const api = apiRef.current;
+    if (!api || !attack) return;
+    if (api.playerState === synth.PlayerState.Playing) api.pause();
+    onNoteClick?.(null);
+    api.tickPosition = attack.tick;
+    setPlaying(attack.notes);
+    setCursorTick(attack.tick);
+    const beat = api.tickCache?.findBeat(new Set([0]), attack.tick)?.beat;
+    if (beat) followLine(api, beat);
+  };
+
   const changeSpeed = (value: string) => {
+    if (Number(value) >= 1) setTraining(false);
     setSpeed(value);
     if (apiRef.current) apiRef.current.playbackSpeed = Number(value);
   };
@@ -776,7 +927,7 @@ const ScoreView = ({
           </TooltipTrigger>
           <TooltipContent>Loop the selected bars (drag across bars in the score), or the whole piece</TooltipContent>
         </Tooltip>
-        {hasRange && (
+        {(hasRange || markers) && (
           <Button variant="ghost" size="sm" className="h-7 rounded-full px-2 text-xs text-gh-blue" onClick={clearRange}>
             <X className="h-3.5 w-3.5 mr-1" /> Clear loop
           </Button>
@@ -861,6 +1012,7 @@ const ScoreView = ({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
+              {!SPEEDS.includes(speed) && <SelectItem value={speed}>{Math.round(Number(speed) * 100)}%</SelectItem>}
               {SPEEDS.map((s) => (
                 <SelectItem key={s} value={s}>{Math.round(Number(s) * 100)}%</SelectItem>
               ))}
@@ -888,9 +1040,33 @@ const ScoreView = ({
       {/* Compact playback progress scrubber + bar/time counter */}
       {isPlayerReady && position.endMs > 0 && (
         <div className="flex items-center gap-2.5 border-b bg-background/30 px-3 py-1 text-[11px] leading-none text-muted-foreground">
-          <span className="tabular-nums shrink-0 font-medium text-foreground/80">
-            Bar {position.currentBar} / {position.totalBars}
-          </span>
+          <button type="button" aria-label="Loop current bar" title="Repeat just this bar"
+            onClick={loopBar} className="flex items-center gap-1 rounded px-1 py-1.5 tabular-nums shrink-0 font-medium text-foreground/80 hover:bg-secondary hover:text-gh-yellow">
+            <Repeat className="h-3 w-3" /> Bar {position.currentBar} / {position.totalBars}
+          </button>
+          {loop && (
+            <Toggle pressed={training} onPressedChange={toggleTraining} aria-label="Build speed"
+              title="Start at your reduced speed or 60% if at full tempo. Add 5 percentage points per loop up to full speed."
+              className="h-6 shrink-0 rounded-full px-2 text-[11px] data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow">
+              {training ? `Pass ${passes + 1} · ${Math.round(Number(speed) * 100)}%` : 'Build speed'}
+            </Toggle>
+          )}
+          <div className="flex items-center gap-1" role="group" aria-label="Practice loop">
+            {(['a', 'b'] as const).map((key) => (
+              <button
+                key={key}
+                type="button"
+                aria-label={key === 'a' ? 'Set loop start A' : 'Set loop end B'}
+                title={key === 'a' ? 'Start a phrase here' : 'Repeat from A to here'}
+                disabled={key === 'b' && !markers}
+                data-set={!!markers?.[key]}
+                className="h-6 w-6 rounded-md border font-semibold text-foreground hover:bg-secondary disabled:opacity-40 data-[set=true]:border-gh-yellow/60 data-[set=true]:text-gh-yellow"
+                onClick={() => markLoop(key === 'b')}
+              >
+                {key.toUpperCase()}
+              </button>
+            ))}
+          </div>
           <div
             role="slider"
             tabIndex={0}
@@ -911,9 +1087,15 @@ const ScoreView = ({
                 seekRatio((position.currentMs - 3000) / position.endMs);
               }
             }}
-            className="relative h-1.5 flex-1 cursor-pointer rounded-full bg-secondary overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="relative h-5 min-w-16 flex-1 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <div className="h-full bg-gradient-to-r from-gh-orange to-gh-yellow transition-[width] duration-100" style={{ width: `${progressPct}%` }} />
+            <div className="absolute inset-x-0 top-[7px] h-1.5 rounded-full bg-secondary overflow-hidden">
+              <div className="h-full bg-gradient-to-r from-gh-orange to-gh-yellow transition-[width] duration-100" style={{ width: `${progressPct}%` }} />
+            </div>
+            {markers && (
+              <span className="pointer-events-none absolute top-0.5 h-4 border-l-2 border-gh-yellow bg-gh-yellow/20"
+                style={{ left: `${100 * markers.a.ratio}%`, width: `${100 * ((markers.b?.ratio ?? markers.a.ratio) - markers.a.ratio)}%`, borderRightWidth: markers.b ? 2 : 0 }} />
+            )}
           </div>
           <span className="tabular-nums shrink-0">
             {formatDuration(position.currentMs / 1000)} / {formatDuration(position.endMs / 1000)}
@@ -924,7 +1106,76 @@ const ScoreView = ({
       {toolbar && <div className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5" data-tour="edit">{toolbar}</div>}
       {neck && showNeck && (
         <div className="border-b bg-[#0d0c1b] px-3 py-1" data-tour="neck">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Toggle pressed={in3D} onPressedChange={setIn3D} aria-label="3D instrument" title="Orbit a 3D model of this instrument"
+              className="h-6 shrink-0 rounded-full border px-2.5 text-xs data-[state=on]:border-gh-yellow/40 data-[state=on]:text-gh-yellow">
+              3D
+            </Toggle>
+            {in3D ? (
+              <div role="group" aria-label="Camera" className="flex items-center gap-1">
+                <ToggleGroup type="single" value={followFrets ? 'follow' : full ? 'full' : 'neck'}
+                  onValueChange={(v) => { if (v) { setFollowFrets(v === 'follow'); setFull(v === 'full'); } }}
+                  className="rounded-full border p-0.5">
+                  {['Full', 'Neck', 'Follow'].map((name) => (
+                    <ToggleGroupItem key={name} value={name.toLowerCase()} aria-label={name + ' view'}
+                      className="h-6 rounded-full px-2.5 text-xs">{name}</ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+                <Toggle pressed={flipped} onPressedChange={setFlipped} aria-label="Flip instrument"
+                  title="Switch between a player's view and a front view" className="h-6 w-6 p-0">
+                  <FlipHorizontal2 className="h-3.5 w-3.5" />
+                </Toggle>
+                <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Reset camera" title="Reset camera"
+                  onClick={() => setResetView((n) => n + 1)}><RotateCcw className="h-3.5 w-3.5" /></Button>
+              </div>
+            ) : (
+            <Toggle pressed={followFrets} onPressedChange={setFollowFrets} aria-label="Follow frets"
+              title="Zoom to the frets being played. Selecting a note shows the whole neck."
+              className="h-6 shrink-0 rounded-full px-2 text-xs data-[state=on]:bg-secondary data-[state=on]:text-gh-yellow">
+              <ZoomIn className="mr-1 h-3 w-3" /> Follow frets
+            </Toggle>
+            )}
+            {followFrets && (
+              <div role="group" aria-label="Step through notes" className="flex items-center gap-0.5">
+                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Previous attack" title="Previous note or chord"
+                  disabled={!previousAttack || !isPlayerReady} onClick={() => stepTo(previousAttack)}><ChevronLeft className="h-4 w-4" /></Button>
+                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Next attack" title="Next note or chord"
+                  disabled={!nextAttack || !isPlayerReady} onClick={() => stepTo(nextAttack)}><ChevronRight className="h-4 w-4" /></Button>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2 font-medium tabular-nums" data-testid="live-notes">
+              {(chosen && !isPlaying ? [chosen] : playing).map((n, i) => {
+                const open = neck.tuning[n.string];
+                if (open === undefined) return null;
+                const name = alphaTexPitch(open + n.fret).toUpperCase().replace('#', '♯');
+                return (
+                  <span key={i} className="shrink-0" style={{ color: STRING_COLORS[n.string % STRING_COLORS.length] }}>
+                    {name} <span className="text-muted-foreground">· {neck.strings[n.string]} {n.fret === neck.capo ? 'open' : 'fret ' + (n.fret - neck.capo)}</span>
+                  </span>
+                );
+              })}
+            </div>
+            {in3D && !followFrets && <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">Drag to rotate · Scroll to zoom</span>}
+            {followFrets && nextAttack && (
+              <button type="button" className="ml-auto shrink-0 rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-secondary"
+                title="Pause on the next note or chord" onClick={() => stepTo(nextAttack)} data-testid="upcoming-notes">
+                Next {nextAttack.notes.map((n) => (
+                  <span key={n.string} className="ml-1.5 font-medium" style={{ color: STRING_COLORS[n.string % STRING_COLORS.length] }}>
+                    {neck.strings[n.string]} {n.fret - neck.capo}
+                  </span>
+                ))}
+              </button>
+            )}
+          </div>
+          {in3D ? (
+            <Suspense fallback={<div className="flex h-44 items-center justify-center text-sm">Loading instrument…</div>}>
+              <Instrument3D instrument={neck.instrument} strings={neck.strings.length} capo={neck.capo}
+                colors={STRING_COLORS} notes={chosen && !isPlaying ? [chosen] : playing}
+                shot={followFrets ? 'follow' : full ? 'full' : 'neck'} reset={resetView} flipped={flipped} onUnavailable={fallbackToNeck} />
+            </Suspense>
+          ) : (
           <Fretboard
+            follow={followFrets}
             strings={neck.strings}
             colors={STRING_COLORS}
             capo={neck.capo}
@@ -934,10 +1185,11 @@ const ScoreView = ({
             notes={
               chosen && !isPlaying
                 ? [chosen, ...(neck.alternatives ?? []).map((a) => ({ ...a, alternative: true }))]
-                : [...playing.filter((n) => !chosen || n.string !== chosen.string || n.fret !== chosen.fret), ...(chosen ? [chosen] : [])]
+                : followFrets ? playing : [...playing.filter((n) => !chosen || n.string !== chosen.string || n.fret !== chosen.fret), ...(chosen ? [chosen] : [])]
             }
             onPick={neck.onPick}
           />
+          )}
         </div>
       )}
       </div>

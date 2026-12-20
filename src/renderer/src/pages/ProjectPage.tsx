@@ -88,12 +88,12 @@ const PROJECT_TOUR: TourStep[] = [
   {
     target: 'player',
     title: 'Play and practise',
-    body: 'Play the transcription, or switch to Original to hear the recording with the score following it. Loop a passage, slow it down, add a count-in.',
+    body: 'Compare Transcription with Original. Loop the current bar or mark A and B, then turn on Build speed to get faster each time.',
   },
   {
     target: 'neck',
     title: 'The neck',
-    body: 'Each note lights up where it is played. With a note selected, the other places it can be played are circled: click one to move it there.',
+    body: 'Follow frets to step through a phrase, or try 3D and drag to rotate. In 2D, select a note and click a circled alternative to move it.',
   },
   {
     target: 'edit',
@@ -488,6 +488,8 @@ const ProjectEditor = ({ project }: { project: Project }) => {
     }
     return {
       // The strings as tuned (the capo is drawn on the neck).
+      instrument: instrument.id,
+      tuning: tuning.strings,
       strings: tuning.strings.map((open) => pitchName(open).replace(/\d+$/, '')),
       capo,
       frets: Math.min(instrument.frets, Math.max(12, highest + capo + 2)),
@@ -698,7 +700,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   useEffect(() => {
-    if (autoUpgradedRef.current || !freshVision?.tab || unsaved) return;
+    if (autoUpgradedRef.current || !freshVision?.tab || unsaved || currentVersion || versions.length || editCount || usingVideoTab) return;
     const evaluation = evaluateVideoTab(freshVision.tab, detectionNotes, INSTRUMENTS[settingsRef.current.instrument].tunings);
     if (!evaluation?.preferVideoTab) return;
     autoUpgradedRef.current = true;
@@ -722,7 +724,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         setSelected(null);
         void queryClient.invalidateQueries({ queryKey: ['projects'] });
       });
-  }, [freshVision, unsaved, detectionNotes, project.id, queryClient]);
+  }, [freshVision, unsaved, currentVersion, versions.length, editCount, usingVideoTab, detectionNotes, project.id, queryClient]);
 
   /** Back to the current version's notes (undoable). */
   const discardChanges = () => {

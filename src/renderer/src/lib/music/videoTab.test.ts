@@ -266,6 +266,20 @@ describe('evaluateVideoTab', () => {
     expect(evalResult.tuning.id).toBe('standard');
   });
 
+  it('requires independent audio evidence for repeated digits', () => {
+    const repeated = {
+      ...repeatedTab,
+      bars: repeatedTab.bars.map((bar) => ({
+        ...bar,
+        columns: Array.from({ length: 5 }, (_, i) => ({ at: 0.1 + i * 0.06, notes: [{ line: 0, fret: 1, tied: false }] })),
+      })),
+    };
+    const sparse = repeated.bars.map((bar) => heardNote(bar.start + 0.4, 65));
+    const tunings = INSTRUMENTS.guitar.tunings;
+    expect(evaluateVideoTab(repeated, sparse, tunings)).toMatchObject({ preferVideoTab: false, audioMatchRatio: 0.2 });
+    expect(evaluateVideoTab(repeated, [], tunings)?.preferVideoTab).toBe(false);
+  });
+
   it('does not prioritize an unrelated on-screen tab that disagrees with the audio', () => {
     // Audio plays completely unrelated pitches (e.g. a semitone/tritone off everywhere).
     const unrelatedHeard = repeatedTab.bars.flatMap((bar) => [

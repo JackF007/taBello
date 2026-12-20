@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { fretWindow } from '@/lib/music/practice';
 
 /** A note to light on the neck: string 0 is the lowest (thickest), frets from the nut. */
 export interface FretboardNote {
@@ -21,6 +22,7 @@ interface FretboardProps {
   /** Frets drawn after the nut. */
   frets: number;
   notes: FretboardNote[];
+  follow?: boolean;
   /** Called with the string of an alternative place picked on the neck. */
   onPick?: (string: number) => void;
 }
@@ -28,7 +30,7 @@ interface FretboardProps {
 const WIDTH = 1000;
 const NUT = 64;
 const RIGHT = 990;
-const TOP = 16;
+const TOP = 27;
 const GAP = 22;
 const INLAYS = [3, 5, 7, 9, 15, 17, 19, 21];
 
@@ -36,11 +38,15 @@ const INLAYS = [3, 5, 7, 9, 15, 17, 19, 21];
  * The neck, drawn to scale (each fret 2^(-1/12) shorter than the one before), with the notes being
  * played lit where the fingers go: the same colors as the tab's strings.
  */
-const Fretboard = ({ strings, colors, capo, frets, notes, onPick }: FretboardProps) => {
+const Fretboard = ({ strings, colors, capo, frets, notes, follow, onPick }: FretboardProps) => {
   const id = useId().replace(/:/g, '');
   const count = strings.length;
   const height = TOP * 2 + GAP * (count - 1) + 18;
-  const wire = (n: number) => NUT + ((RIGHT - NUT) * (1 - 2 ** (-n / 12))) / (1 - 2 ** (-frets / 12));
+  // Show the whole neck while editing so alternative fingerings remain reachable.
+  const focused = follow && !notes.some((n) => n.alternative || n.selected);
+  const { start, end } = focused ? fretWindow(frets, capo, notes) : { start: 0, end: frets };
+  const visible = Array.from({ length: end - start }, (_, i) => start + i + 1);
+  const wire = (n: number) => NUT + ((RIGHT - NUT) * (1 - 2 ** (-(n - start) / 12))) / (1 - 2 ** (-(end - start) / 12));
   // Strings top to bottom as in the tab: the highest first.
   const y = (string: number) => TOP + GAP * (count - 1 - string);
   const between = (n: number) => (wire(n - 1) + wire(n)) / 2;
@@ -53,8 +59,10 @@ const Fretboard = ({ strings, colors, capo, frets, notes, onPick }: FretboardPro
       viewBox={`0 0 ${WIDTH} ${height}`}
       className="block w-full select-none"
       role="img"
-      aria-label={notes.some((n) => !n.alternative) ? `Notes on the neck: ${notes.filter((n) => !n.alternative).map((n) => `${strings[n.string]} string, ${n.fret ? `fret ${n.fret}` : 'open'}`).join('; ')}` : 'The neck'}
+      aria-label={notes.some((n) => !n.alternative) ? `Notes on the neck: ${notes.filter((n) => !n.alternative).map((n) => `${strings[n.string]} string, ${n.fret !== capo ? `fret ${n.fret - capo}` : 'open'}`).join('; ')}` : 'The neck'}
       data-testid="fretboard"
+      data-first-fret={start + 1}
+      data-last-fret={end}
     >
       <defs>
         <linearGradient id={`${id}-wood`} x1="0" y1="0" x2="0" y2="1">
@@ -73,21 +81,21 @@ const Fretboard = ({ strings, colors, capo, frets, notes, onPick }: FretboardPro
 
       {/* The board, nut and fret wires. */}
       <rect x={NUT} y={TOP - 9} width={RIGHT - NUT} height={GAP * (count - 1) + 18} rx="4" fill={`url(#${id}-wood)`} />
-      {INLAYS.filter((n) => n <= frets).map((n) => (
+      {INLAYS.filter((n) => n > start && n <= end).map((n) => (
         <circle key={n} cx={between(n)} cy={middle} r="4.5" fill="#4b4370" opacity="0.8" />
       ))}
-      {frets >= 12 && (
+      {start < 12 && end >= 12 && (
         <>
           <circle cx={between(12)} cy={middle - GAP} r="4.5" fill="#4b4370" opacity="0.8" />
           <circle cx={between(12)} cy={middle + GAP} r="4.5" fill="#4b4370" opacity="0.8" />
         </>
       )}
-      {Array.from({ length: frets }, (_, i) => i + 1).map((n) => (
+      {visible.map((n) => (
         <line key={n} x1={wire(n)} x2={wire(n)} y1={TOP - 9} y2={TOP + GAP * (count - 1) + 9} stroke="#8d8aad" strokeWidth="2" opacity="0.7" />
       ))}
-      <rect x={NUT - 5} y={TOP - 10} width="7" height={GAP * (count - 1) + 20} rx="2" fill="#ece6d6" />
-      {[3, 5, 7, 9, 12, 15, 17].filter((n) => n <= frets).map((n) => (
-        <text key={n} x={between(n)} y={height - 3} textAnchor="middle" fontSize="11" fill="#7e7aa3">
+      <rect x={NUT - 5} y={TOP - 10} width="7" height={GAP * (count - 1) + 20} rx="2" fill={start === 0 ? '#ece6d6' : '#58558a'} />
+      {visible.filter((n) => focused || INLAYS.includes(n) || n === 12).map((n) => (
+        <text key={n} x={between(n)} y={height - 3} textAnchor="middle" fontSize="12" fill="#ada8ce">
           {n}
         </text>
       ))}
@@ -102,7 +110,7 @@ const Fretboard = ({ strings, colors, capo, frets, notes, onPick }: FretboardPro
         </g>
       ))}
 
-      {capo > 0 && capo <= frets && (
+      {capo > 0 && capo >= start && capo <= end && (
         <g>
           <rect x={wire(capo) - 9} y={TOP - 13} width="10" height={GAP * (count - 1) + 26} rx="4" fill="#0b0a14" stroke="#5d5a8f" />
           <text x={wire(capo) - 4} y={TOP - 16} textAnchor="middle" fontSize="10" fill="#a3a3c2">
@@ -116,7 +124,7 @@ const Fretboard = ({ strings, colors, capo, frets, notes, onPick }: FretboardPro
         const color = colors[note.string % colors.length];
         const open = note.fret === capo;
         // Place open-string rings on the capo bar itself (not past it, avoiding fret-1 collisions at high capos).
-        const cx = open ? (capo > 0 ? wire(capo) - 4 : NUT - 42) : fingerX(note.fret);
+        const cx = open ? (capo > 0 && capo >= start ? wire(capo) - 4 : NUT - 42) : fingerX(note.fret);
         const cy = y(note.string);
         if (note.alternative) {
           // Beyond the frets drawn: still offered by the note's bar, not here.

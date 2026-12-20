@@ -583,26 +583,67 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
   };
 }
 
-/**
- * The tuning the tab is written for, among the instrument's (low string first): the one whose
- * pitches match the notes heard most often around where the tab puts them.
- */
+/** Index attacks by pitch once. A sustained note may confirm just one written
+ * attack, even in a fast succession of identical notes. Exact pitches get first
+ * choice, followed by octave errors only in the final cross-check. */
+function indexAttacks(heard: NoteEvent[]) {
+  const index = new Map<number, number[]>();
+  for (const note of heard) {
+    const times = index.get(note.pitch) ?? [];
+    times.push(note.start);
+    index.set(note.pitch, times);
+  }
+  for (const times of index.values()) times.sort((a, b) => a - b);
+  return index;
+}
+
+function compareAttacks(tab: VideoTab, strings: number[], index: Map<number, number[]>, tolerance: number, octaves = false) {
+  const candidates: { distance: number; attack: number; pitch: number; written: number; exact: boolean }[] = [];
+  let total = 0;
+  for (const bar of tab.bars) {
+    for (const column of bar.columns) {
+      const time = bar.start + column.at * (bar.end - bar.start);
+      for (const n of column.notes) {
+        if (n.fret === null || n.tied) continue;
+        const expected = strings[strings.length - 1 - n.line] + n.fret;
+        for (const pitch of octaves ? [expected, expected - 12, expected + 12] : [expected]) {
+          const times = index.get(pitch);
+          if (!times) continue;
+          let lo = 0;
+          let hi = times.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (times[mid] < time - tolerance) lo = mid + 1;
+            else hi = mid;
+          }
+          for (let k = lo; k < times.length && times[k] <= time + tolerance; k++) {
+            candidates.push({ distance: Math.abs(times[k] - time), attack: k, pitch, written: total, exact: pitch === expected });
+          }
+        }
+        total++;
+      }
+    }
+  }
+  candidates.sort((a, b) => Number(b.exact) - Number(a.exact) || a.distance - b.distance);
+  const used = new Set<string>();
+  const confirmed = new Set<number>();
+  for (const c of candidates) {
+    const key = c.pitch + ':' + c.attack;
+    if (used.has(key) || confirmed.has(c.written)) continue;
+    used.add(key);
+    confirmed.add(c.written);
+  }
+  return { matched: confirmed.size, total };
+}
+
+/** The tuning whose pitches match the most distinct attacks near the written notes. */
 export function tabTuning<T extends { strings: number[] }>(tab: VideoTab, heard: NoteEvent[], tunings: T[]): T | null {
+  const index = indexAttacks(heard);
   let best: { tuning: T; matches: number } | null = null;
   for (const tuning of tunings) {
     if (tuning.strings.length !== tab.strings) continue;
-    let matches = 0;
-    for (const bar of tab.bars) {
-      for (const column of bar.columns) {
-        const time = bar.start + column.at * (bar.end - bar.start);
-        for (const n of column.notes) {
-          if (n.fret === null || n.tied) continue;
-          const pitch = tuning.strings[tuning.strings.length - 1 - n.line] + n.fret;
-          if (heard.some((h) => h.pitch === pitch && Math.abs(h.start - time) < 0.35)) matches++;
-        }
-      }
-    }
-    if (!best || matches > best.matches) best = { tuning, matches };
+    const { matched } = compareAttacks(tab, tuning.strings, index, 0.35);
+    if (!best || matched > best.matches) best = { tuning, matches: matched };
   }
   return best?.tuning ?? null;
 }
@@ -639,22 +680,8 @@ export function evaluateVideoTab<T extends { strings: number[] }>(
   const reading = notesFromVideoTab(tab, heard, tuning.strings, beatsPerBar);
   if (!reading) return null;
 
-  let total = 0;
-  let matched = 0;
-  for (const bar of tab.bars) {
-    for (const column of bar.columns) {
-      const time = bar.start + column.at * (bar.end - bar.start);
-      for (const n of column.notes) {
-        if (n.fret === null || n.tied) continue;
-        total++;
-        const pitch = tuning.strings[tuning.strings.length - 1 - n.line] + n.fret;
-        if (heard.some((h) => (h.pitch === pitch || Math.abs(h.pitch - pitch) === 12) && Math.abs(h.start - time) <= 0.4)) {
-          matched++;
-        }
-      }
-    }
-  }
+  const { matched, total } = compareAttacks(tab, tuning.strings, indexAttacks(heard), 0.4, true);
   const audioMatchRatio = total > 0 ? matched / total : 0;
-  const preferVideoTab = reading.count >= MIN_VIDEO_TAB_NOTES && (heard.length === 0 || audioMatchRatio >= MIN_AUDIO_MATCH_RATIO);
+  const preferVideoTab = reading.count >= MIN_VIDEO_TAB_NOTES && audioMatchRatio >= MIN_AUDIO_MATCH_RATIO;
   return { preferVideoTab, audioMatchRatio, tuning, reading };
 }

@@ -230,3 +230,14 @@ describe('repeated patterns and chart shapes', () => {
     expect(frets).toEqual([0, 0, 1, 2, 3]);
   });
 });
+
+it('lets D ring under F instead of cutting it off on the same string', () => {
+  const notes = [
+    { start: 0, duration: 1.5, pitch: 50, velocity: 0.7 },
+    { start: EIGHTH, duration: 0.5, pitch: 53, velocity: 0.7 },
+  ];
+  const { bars } = arrange(notes, { tuning: STANDARD, frets: 22, bpm: BPM, offset: 0, voices: false });
+  const attacks = bars.flat().flatMap((beat) => beat.notes.filter((n) => !n.tied));
+  expect(attacks).toHaveLength(2);
+  expect(attacks[0].string).not.toBe(attacks[1].string);
+});

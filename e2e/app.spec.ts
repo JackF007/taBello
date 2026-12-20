@@ -97,7 +97,7 @@ test('transcribes a video into a playable, exportable score', async () => {
   await expect.poll(() => existsSync(visionFile), { timeout: 60_000 }).toBe(true);
   // The video is also read for a tab shown in it: there is none here.
   const vision = JSON.parse(readFileSync(visionFile, 'utf8'));
-  expect(vision).toMatchObject({ version: 4, windows: [] });
+  expect(vision).toMatchObject({ version: 5, windows: [] });
   expect(vision).not.toHaveProperty('tab');
   await expect(page.getByTestId('video-tab')).toHaveCount(0);
   await expect(page.getByTestId('hand-vision')).toBeHidden();
@@ -148,6 +148,66 @@ test('transcribes a video into a playable, exportable score', async () => {
   await expect(page.getByTestId('fretboard')).toHaveAttribute('aria-label', /^Notes on the neck: /);
   await page.getByRole('button', { name: 'Pause' }).click();
   await expect.poll(() => page.evaluate(() => document.querySelector('video')!.paused)).toBe(true);
+
+  // Mark the same phrase on the video and the synth, without selecting whole bars.
+  await page.getByRole('button', { name: 'Follow frets' }).click();
+  await expect(page.getByTestId('fretboard')).toHaveAttribute('data-last-fret', '8');
+  await expect(page.getByTestId('upcoming-notes')).toBeVisible();
+  const liveNotes = page.getByTestId('live-notes');
+  const firstNotes = await liveNotes.textContent();
+  await page.getByRole('button', { name: 'Next attack' }).click();
+  await expect(liveNotes).not.toHaveText(firstNotes!);
+  await page.getByRole('button', { name: 'Previous attack' }).click();
+  await expect(liveNotes).toHaveText(firstNotes!);
+  const scrubber = page.getByRole('slider', { name: 'Playback position' });
+  const a = page.getByRole('button', { name: 'Set loop start A' });
+  const b = page.getByRole('button', { name: 'Set loop end B' });
+  await expect(b).toBeDisabled();
+  const width = (await scrubber.boundingBox())!.width;
+  await scrubber.click({ position: { x: width * 0.15, y: 8 } });
+  await expect.poll(() => page.evaluate(() => document.querySelector('video')!.currentTime)).toBeLessThan(2);
+  await a.click();
+  await expect(b).toBeEnabled();
+  await scrubber.click({ position: { x: width * 0.55, y: 8 } });
+  await expect.poll(() => page.evaluate(() => document.querySelector('video')!.currentTime)).toBeGreaterThan(3);
+  await b.click();
+  const loop = page.getByRole('button', { name: 'Loop', exact: true });
+  await expect(loop).toHaveAttribute('aria-pressed', 'true');
+  const trainer = page.getByRole('button', { name: 'Build speed' });
+  await trainer.click();
+  await expect(trainer).toHaveText('Pass 1 · 60%');
+  await page.getByRole('button', { name: 'Play' }).click();
+  await expect(trainer).toHaveText('Pass 2 · 65%', { timeout: 15_000 });
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('button', { name: '3D instrument' }).click();
+  const model = page.getByTestId('instrument-3d');
+  await expect(model).toBeVisible();
+  await page.getByRole('button', { name: 'Flip instrument' }).click();
+  for (const shot of ['Full', 'Neck', 'Follow']) {
+    await page.getByRole('radio', { name: shot + ' view' }).click();
+    await expect(page.getByRole('radio', { name: shot + ' view' })).toHaveAttribute('aria-checked', 'true');
+    if (process.env.TABELLO_SCREENSHOTS) {
+      await page.evaluate(() => window.scrollTo(0, document.querySelector('[data-tour="player"]')!.parentElement!.parentElement!.getBoundingClientRect().top + window.scrollY - 62));
+      await model.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      await page.screenshot({ path: path.join(process.env.TABELLO_SCREENSHOTS, shot + '.png') });
+    }
+  }
+  await page.getByRole('button', { name: 'Reset camera' }).click();
+  await page.getByRole('button', { name: '3D instrument' }).click();
+  await page.getByRole('radio', { name: 'Transcription' }).click();
+  await expect(page.getByRole('button', { name: 'Play' })).toBeEnabled({ timeout: 30_000 });
+  await expect(b).toHaveAttribute('data-set', 'true');
+  await page.getByRole('button', { name: 'Clear loop' }).click();
+  await expect(loop).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Loop current bar' }).click();
+  await expect(loop).toHaveAttribute('aria-pressed', 'true');
+  await expect(trainer).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Clear loop' }).click();
+  await page.getByRole('combobox', { name: 'Playback speed' }).click();
+  await page.getByRole('option', { name: '100%', exact: true }).click();
+  await page.getByRole('button', { name: 'Follow frets' }).click();
+  await page.getByRole('radio', { name: 'Original' }).click();
+  await expect(page.getByRole('button', { name: 'Play' })).toBeEnabled({ timeout: 30_000 });
 
   // Notes are always editable: a click on the first tab number selects it, the arrow raises it a
   // semitone (heard with the transcription's sound), a drag moves it, Delete removes it, Undo.

@@ -87,6 +87,26 @@ describe('readTabFrame', () => {
     expect(frame.highlight).toBeNull();
   });
 
+  it('reads a dark player with dim rules and a tinted bar, and rejects an empty grid', () => {
+    const invert = (img: RgbaImage) => {
+      for (let i = 0; i < img.data.length; i++) {
+        if (i % 4 !== 3) img.data[i] = img.data[i] === 150 ? 34 : 255 - img.data[i];
+      }
+      return img;
+    };
+    const frame = readTabFrame(invert(drawTab(bars, 1)))!;
+    expect(columnsOf(frame)).toEqual(['0:1', '1:5', '2:3', '2:x', '3:0', '3:7', '4:12', '5:3']);
+    expect(frame.highlight?.[0]).toBeCloseTo(frame.bars[1], -1);
+    expect(readTabFrame(invert(drawTab([[], [], []], null)))).toBeNull();
+    const covered = invert(drawTab(bars, null));
+    for (let y = 0; y < covered.height; y++) {
+      covered.data.fill(120, (y * covered.width + 720) * 4, (y + 1) * covered.width * 4);
+    }
+    const partial = readTabFrame(covered)!;
+    expect(partial.staff.right).toBeLessThan(725);
+    expect(partial.highlight).toBeNull();
+  });
+
   it('finds the bar being played', () => {
     const frame = readTabFrame(drawTab(bars, 1))!;
     const [from, to] = frame.highlight!;

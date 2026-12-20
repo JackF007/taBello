@@ -3,7 +3,8 @@
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { BasicPitch, noteFramesToTime, outputToNotesPoly } from '@spotify/basic-pitch';
+import { extractEvents } from './residualNotes';
+import { noteFramesToTime } from '@spotify/basic-pitch';
 import * as tf from '@tensorflow/tfjs-core';
 import { loadGraphModel } from '@tensorflow/tfjs-converter';
 import { setWasmPaths } from '@tensorflow/tfjs-backend-wasm';
@@ -408,21 +409,38 @@ export async function modelActivations(recording: Float32Array, options: Omit<De
   // A metronome's clicks are taken out first: the guitar alone is analysed.
   const { audio, metronome } = removeMetronome(recording, SAMPLE_RATE);
   if (metronome) options.onMetronome?.({ clicks: metronome.clicks, accents: metronome.accents, period: metronome.period });
-  // Basic Pitch is typed against the umbrella `@tensorflow/tfjs` package; the GraphModel is the same class.
-  const basicPitch = new BasicPitch(loadModel(options.assets.modelDir) as unknown as ConstructorParameters<typeof BasicPitch>[0]);
+  const model = await loadModel(options.assets.modelDir);
   const frames: number[][] = [];
   const onsets: number[][] = [];
   // Pitch contours (3 bins per semitone) reveal bends, slides and vibrato; bytes are precise enough.
   const contours: Uint8Array[] = [];
-  await basicPitch.evaluateModel(
-    audio,
-    (f, o, c) => {
-      for (const row of f) frames.push(row);
-      for (const row of o) onsets.push(row);
-      for (const row of c) contours.push(packContour(row));
-    },
-    (fraction) => options.onProgress?.(fraction),
-  );
+  // Basic Pitch 1.x input contract (inference.ts). Frame one window at a time: the SDK's
+  // evaluateModel constructs a tensor of the whole song and leaves each batch's tensors live.
+  // Keep the 15-frame context at each edge, and the same floor(86 * seconds) output length.
+  const hop = 256;
+  const context = 15;
+  const windowSize = SAMPLE_RATE * 2 - hop;
+  const stride = windowSize - 2 * context * hop;
+  const total = Math.floor(audio.length * (Math.floor(SAMPLE_RATE / hop) / SAMPLE_RATE));
+  const window = new Float32Array(windowSize);
+  for (let start = -context * hop; frames.length < total; start += stride) {
+    options.onProgress?.(frames.length / total);
+    window.fill(0);
+    window.set(audio.subarray(Math.max(0, start), start + windowSize), Math.max(0, -start));
+    tf.tidy(() => {
+      const input = tf.tensor3d(window, [1, windowSize, 1]);
+      const outputs = model.execute(input, ['Identity_1', 'Identity_2', 'Identity']) as tf.Tensor3D[];
+      const count = Math.min(total - frames.length, outputs[0].shape[1] - 2 * context);
+      if (count <= 0) throw new PipelineError('failed', 'Unexpected Basic Pitch output dimensions.');
+      const rows = (tensor: tf.Tensor3D) => tf.slice(tensor, [0, context, 0], [1, count, -1]).arraySync()[0];
+      frames.push(...rows(outputs[0]));
+      onsets.push(...rows(outputs[1]));
+      for (const row of rows(outputs[2])) contours.push(packContour(row));
+    });
+    // Let cancellation and progress IPC run even on machines without a GPU.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  options.onProgress?.(1);
   return { audio, metronome, frames, onsets, contours };
 }
 
@@ -443,7 +461,7 @@ export function notesFromActivations(
   options: Pick<DetectNotesOptions, 'sensitivity' | 'minHz' | 'maxHz'>,
 ): NoteEvent[] {
   const { onset, frame } = THRESHOLDS[options.sensitivity ?? 'normal'];
-  const events = outputToNotesPoly(frames, onsets, onset, frame, MIN_NOTE_FRAMES, true, options.maxHz, options.minHz);
+  const events = extractEvents(frames, onsets, onset, frame, MIN_NOTE_FRAMES, options.maxHz, options.minHz);
   const onsetStrength = (event: (typeof events)[number]) => {
     let strongest = 0;
     for (let f = Math.max(0, event.startFrame - 2); f <= event.startFrame + 2; f++) strongest = Math.max(strongest, onsets[f]?.[event.pitchMidi - 21] ?? 0);
@@ -458,7 +476,7 @@ export function notesFromActivations(
     if (deviations.length < 3) return true;
     return Math.max(...deviations) - Math.min(...deviations) <= 0.5 && Math.abs(deviations[deviations.length >> 1]) <= 0.34;
   };
-  for (const fast of outputToNotesPoly(frames, onsets, onset, frame, FAST_NOTE_FRAMES, true, options.maxHz, options.minHz)) {
+  for (const fast of extractEvents(frames, onsets, onset, frame, FAST_NOTE_FRAMES, options.maxHz, options.minHz)) {
     if (onsetStrength(fast) < FAST_NOTE_ONSET || !steady(fast)) continue;
     if (!events.some((e) => overlaps(e, fast))) events.push(fast);
   }

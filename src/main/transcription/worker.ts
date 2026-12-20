@@ -4,7 +4,7 @@ import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { MAX_SEPARATION_SECONDS, type ClickTrack } from '../../shared/ipc';
 import { INSTRUMENTS } from '../../shared/instruments';
-import { DEMUCS_SAMPLE_RATE, halveSampleRate, separateParts, type DemucsSource } from '../separation/demucs';
+import { createHalfRateSink, DEMUCS_SAMPLE_RATE, separateParts, type DemucsSource } from '../separation/demucs';
 import { splitBowed } from './bowed';
 import { createStemWriter, type StemWriter } from './stems';
 import type { MainToWorkerMessage, WorkerMessage, WorkerRequest } from './messages';
@@ -52,8 +52,7 @@ async function loadAudio(data: WorkerRequest, signal: AbortSignal): Promise<{ au
   const { source, stemsDir, keep = [] } = data.separation;
   const parts = [...new Set<DemucsSource>([source, ...(stemsDir ? keep : [])])];
   const writer: StemWriter | null = stemsDir && keep.length ? await createStemWriter(data.ffmpegPath, stemsDir, keep) : null;
-  const isolated = new Float32Array(left.length);
-  let at = 0;
+  const isolated = createHalfRateSink(left.length);
   try {
     await separateParts(
       left,
@@ -61,10 +60,7 @@ async function loadAudio(data: WorkerRequest, signal: AbortSignal): Promise<{ au
       parts,
       { modelPath: data.separation.modelPath, wasmDir: ORT_DIR, threads: Math.min(8, availableParallelism()), onProgress: progress('separating'), signal },
       async (part, samples) => {
-        if (part === source) {
-          isolated.set(samples, at);
-          at += samples.length;
-        }
+        if (part === source) isolated.write(samples);
         if (writer && keep.includes(part)) await writer.write(part, samples);
       },
     );
@@ -73,9 +69,9 @@ async function loadAudio(data: WorkerRequest, signal: AbortSignal): Promise<{ au
     throw error;
   }
   let mixEnergy = 0;
-  for (let i = 0; i < left.length; i++) mixEnergy += ((left[i] + right[i]) / 2) ** 2;
+  if (writer) for (let i = 0; i < left.length; i++) mixEnergy += ((left[i] + right[i]) / 2) ** 2;
   const stems = writer ? ((await writer.finish(mixEnergy)) as DemucsSource[]) : undefined;
-  const audio = halveSampleRate(isolated);
+  const audio = isolated.finish();
   const audioCheck = checkAudioSignal(audio, SAMPLE_RATE);
   if (!audioCheck.musical) throw new PipelineError('no-music', NO_MUSIC_MESSAGE);
   return { audio, audioCheck, stems };

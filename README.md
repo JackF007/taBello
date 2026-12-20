@@ -25,7 +25,9 @@ no upload.
   long videos and follow live progress from a compact corner widget.
 - 🛡️ **Filters out non-musical files**: speech, noise and silence are rejected automatically before transcription.
 - 🎧 **Practice**: play it back or along the original recording, see each note on the neck, loop a
-  passage, slow it down, add a count-in, transpose with a capo.
+  bar or mark A and B. Use **Build speed** for a gradual return to full tempo.
+- **Explore the neck in 3D** with Full, Neck and Follow views. Rotate, zoom, flip the instrument,
+  or step through the next notes and chords. The regular 2D view remains available without WebGL.
 - ✏️ **Fix notes by taking them**: drag them on the staff or the tab, change their value, move them
   elsewhere on the neck, and save versions of your edits.
 - 📤 **Export** a PDF to print, or to Guitar Pro, MIDI or alphaTex.

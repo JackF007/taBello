@@ -1,0 +1,968 @@
+{
+  "guitarSet": {
+    "audioFolder": "audio_mono-mic",
+    "sensitivity": "normal",
+    "summary": {
+      "tracks": 12,
+      "referenceNotes": 132.41666666666666,
+      "detectedNotes": 114.91666666666667,
+      "precision": 0.8550843284147144,
+      "recall": 0.779779196438721,
+      "f1": 0.8081795401738202,
+      "stringAccuracy": 0.5940264685216444,
+      "fingeringAccuracy": 0.6067314670588771,
+      "fragmentation": 1.0706526138885397,
+      "offsetF1": 0.5464711758117264,
+      "rhythmError": 0.02180428539253597,
+      "chordAccuracy": 0.5654559905788723,
+      "unmatched": {
+        "restart": 58,
+        "neighbour": 17,
+        "overtone": 43,
+        "noise": 80
+      }
+    },
+    "results": [
+      {
+        "track": "00_BN1-129-Eb_comp",
+        "referenceNotes": 133,
+        "detectedNotes": 120,
+        "precision": 0.7916666666666666,
+        "recall": 0.7142857142857143,
+        "f1": 0.7509881422924901,
+        "stringAccuracy": 0.2736842105263158,
+        "fingeringAccuracy": 0.3383458646616541,
+        "fragmentation": 1.0943396226415094,
+        "offsetF1": 0.46640316205533594,
+        "rhythmError": 0.017335132951163068,
+        "chordAccuracy": 0.6103896103896104,
+        "unmatched": {
+          "restart": 5,
+          "neighbour": 2,
+          "overtone": 1,
+          "noise": 17
+        }
+      },
+      {
+        "track": "00_BN1-129-Eb_solo",
+        "referenceNotes": 71,
+        "detectedNotes": 75,
+        "precision": 0.8266666666666667,
+        "recall": 0.8732394366197183,
+        "f1": 0.8493150684931506,
+        "stringAccuracy": 0.5967741935483871,
+        "fingeringAccuracy": 0.5915492957746479,
+        "fragmentation": 1.196969696969697,
+        "offsetF1": 0.6438356164383562,
+        "rhythmError": 0.025633222773055797,
+        "chordAccuracy": null,
+        "unmatched": {
+          "restart": 9,
+          "neighbour": 1,
+          "overtone": 1,
+          "noise": 2
+        }
+      },
+      {
+        "track": "00_BN1-147-Gb_comp",
+        "referenceNotes": 151,
+        "detectedNotes": 110,
+        "precision": 0.9090909090909091,
+        "recall": 0.6622516556291391,
+        "f1": 0.7662835249042146,
+        "stringAccuracy": 1,
+        "fingeringAccuracy": 1,
+        "fragmentation": 1.043103448275862,
+        "offsetF1": 0.475095785440613,
+        "rhythmError": 0.018339576352417453,
+        "chordAccuracy": 0.7671232876712328,
+        "unmatched": {
+          "restart": 5,
+          "neighbour": 1,
+          "overtone": 3,
+          "noise": 1
+        }
+      },
+      {
+        "track": "00_BN1-147-Gb_solo",
+        "referenceNotes": 89,
+        "detectedNotes": 111,
+        "precision": 0.6936936936936937,
+        "recall": 0.8651685393258427,
+        "f1": 0.7699999999999999,
+        "stringAccuracy": 0.987012987012987,
+        "fingeringAccuracy": 1,
+        "fragmentation": 1.0246913580246915,
+        "offsetF1": 0.6400000000000001,
+        "rhythmError": 0.01500771761571329,
+        "chordAccuracy": null,
+        "unmatched": {
+          "restart": 0,
+          "neighbour": 1,
+          "overtone": 31,
+          "noise": 2
+        }
+      },
+      {
+        "track": "00_BN2-131-B_comp",
+        "referenceNotes": 239,
+        "detectedNotes": 172,
+        "precision": 0.8895348837209303,
+        "recall": 0.6401673640167364,
+        "f1": 0.7445255474452555,
+        "stringAccuracy": 0.5751633986928104,
+        "fingeringAccuracy": 0.5815899581589958,
+        "fragmentation": 1.0609756097560976,
+        "offsetF1": 0.5158150851581509,
+        "rhythmError": 0.012328432631289132,
+        "chordAccuracy": 0.5979381443298969,
+        "unmatched": {
+          "restart": 3,
+          "neighbour": 3,
+          "overtone": 0,
+          "noise": 13
+        }
+      },
+      {
+        "track": "00_BN2-131-B_solo",
+        "referenceNotes": 97,
+        "detectedNotes": 114,
+        "precision": 0.7543859649122807,
+        "recall": 0.8865979381443299,
+        "f1": 0.8151658767772512,
+        "stringAccuracy": 0.3953488372093023,
+        "fingeringAccuracy": 0.3917525773195876,
+        "fragmentation": 1.0212765957446808,
+        "offsetF1": 0.6350710900473934,
+        "rhythmError": 0.015467682822903228,
+        "chordAccuracy": null,
+        "unmatched": {
+          "restart": 3,
+          "neighbour": 3,
+          "overtone": 0,
+          "noise": 22
+        }
+      },
+      {
+        "track": "00_BN2-166-Ab_comp",
+        "referenceNotes": 200,
+        "detectedNotes": 149,
+        "precision": 0.9261744966442953,
+        "recall": 0.69,
+        "f1": 0.7908309455587391,
+        "stringAccuracy": 0.6811594202898551,
+        "fingeringAccuracy": 0.695,
+        "fragmentation": 1.019108280254777,
+        "offsetF1": 0.42979942693409745,
+        "rhythmError": 0.020109758234438946,
+        "chordAccuracy": 0.3191489361702128,
+        "unmatched": {
+          "restart": 4,
+          "neighbour": 2,
+          "overtone": 1,
+          "noise": 4
+        }
+      },
+      {
+        "track": "00_BN2-166-Ab_solo",
+        "referenceNotes": 87,
+        "detectedNotes": 78,
+        "precision": 0.9615384615384616,
+        "recall": 0.8620689655172413,
+        "f1": 0.9090909090909091,
+        "stringAccuracy": 0.16,
+        "fingeringAccuracy": 0.21839080459770116,
+        "fragmentation": 1.0481927710843373,
+        "offsetF1": 0.7636363636363636,
+        "rhythmError": 0.016905212776376688,
+        "chordAccuracy": null,
+        "unmatched": {
+          "restart": 0,
+          "neighbour": 0,
+          "overtone": 0,
+          "noise": 3
+        }
+      },
+      {
+        "track": "00_BN3-119-G_comp",
+        "referenceNotes": 169,
+        "detectedNotes": 134,
+        "precision": 0.9253731343283582,
+        "recall": 0.7337278106508875,
+        "f1": 0.8184818481848185,
+        "stringAccuracy": 0.8709677419354839,
+        "fingeringAccuracy": 0.8757396449704142,
+        "fragmentation": 1.013986013986014,
+        "offsetF1": 0.48184818481848185,
+        "rhythmError": 0.025622003175221453,
+        "chordAccuracy": 0.42105263157894735,
+        "unmatched": {
+          "restart": 6,
+          "neighbour": 1,
+          "overtone": 1,
+          "noise": 2
+        }
+      },
+      {
+        "track": "00_BN3-119-G_solo",
+        "referenceNotes": 79,
+        "detectedNotes": 94,
+        "precision": 0.8191489361702128,
+        "recall": 0.9746835443037974,
+        "f1": 0.8901734104046243,
+        "stringAccuracy": 0.7142857142857143,
+        "fingeringAccuracy": 0.7341772151898734,
+        "fragmentation": 1.1666666666666667,
+        "offsetF1": 0.5780346820809249,
+        "rhythmError": 0.032495318179016075,
+        "chordAccuracy": null,
+        "unmatched": {
+          "restart": 9,
+          "neighbour": 1,
+          "overtone": 3,
+          "noise": 4
+        }
+      },
+      {
+        "track": "00_BN3-154-E_comp",
+        "referenceNotes": 173,
+        "detectedNotes": 134,
+        "precision": 0.8432835820895522,
+        "recall": 0.653179190751445,
+        "f1": 0.7361563517915309,
+        "stringAccuracy": 0.25663716814159293,
+        "fingeringAccuracy": 0.32947976878612717,
+        "fragmentation": 1.0751879699248121,
+        "offsetF1": 0.37785016286644946,
+        "rhythmError": 0.03499990534848457,
+        "chordAccuracy": 0.6770833333333334,
+        "unmatched": {
+          "restart": 11,
+          "neighbour": 2,
+          "overtone": 0,
+          "noise": 8
+        }
+      },
+      {
+        "track": "00_BN3-154-E_solo",
+        "referenceNotes": 101,
+        "detectedNotes": 88,
+        "precision": 0.9204545454545454,
+        "recall": 0.801980198019802,
+        "f1": 0.8571428571428572,
+        "stringAccuracy": 0.6172839506172839,
+        "fingeringAccuracy": 0.5247524752475248,
+        "fragmentation": 1.0833333333333333,
+        "offsetF1": 0.5502645502645503,
+        "rhythmError": 0.027407461850351922,
+        "chordAccuracy": null,
+        "unmatched": {
+          "restart": 3,
+          "neighbour": 0,
+          "overtone": 2,
+          "noise": 2
+        }
+      }
+    ]
+  },
+  "phaseTimingsMs": [
+    {
+      "input": "audio.wav",
+      "isolate": "off",
+      "decode": 45.3,
+      "musical": true,
+      "checkMono": 25.25,
+      "pitch": 1046.86,
+      "notes": 21,
+      "pass": true,
+      "post": 70.38,
+      "arrange": 6.95,
+      "cpu": {
+        "user": 1184243,
+        "system": 330960
+      },
+      "rss": 485008
+    },
+    {
+      "input": "tab.mkv",
+      "isolate": "off",
+      "decode": 22.77,
+      "musical": true,
+      "checkMono": 21.95,
+      "pitch": 918.62,
+      "notes": 17,
+      "pass": true,
+      "post": 67.64,
+      "arrange": 6.93,
+      "cpu": {
+        "user": 1113054,
+        "system": 226991
+      },
+      "rss": 510000
+    },
+    {
+      "input": "audio.wav",
+      "isolate": "on",
+      "decode": 59.38,
+      "raw": true,
+      "check": 15.75,
+      "demucs": 10314.6,
+      "musical": true,
+      "checkMono": 8.6,
+      "pitch": 1034.48,
+      "notes": 10,
+      "pass": true,
+      "post": 60.76,
+      "arrange": 5.58,
+      "cpu": {
+        "user": 20217170,
+        "system": 721609
+      },
+      "rss": 1584388
+    },
+    {
+      "input": "tab.mkv",
+      "isolate": "on",
+      "decode": 49.09,
+      "raw": true,
+      "check": 39.11,
+      "demucs": 9481.47,
+      "musical": true,
+      "checkMono": 14.61,
+      "pitch": 887.39,
+      "notes": 16,
+      "pass": true,
+      "post": 72.45,
+      "arrange": 7.35,
+      "cpu": {
+        "user": 18960800,
+        "system": 625706
+      },
+      "rss": 1550996
+    },
+    {
+      "input": "solo.mkv",
+      "isolate": "off",
+      "decode": 33.5,
+      "musical": true,
+      "checkMono": 29.86,
+      "pitch": 1039.32,
+      "notes": 17,
+      "pass": true,
+      "post": 75.53,
+      "arrange": 10.56,
+      "cpu": {
+        "user": 1345014,
+        "system": 158124
+      },
+      "rss": 519024
+    },
+    {
+      "input": "solo.mkv",
+      "isolate": "on",
+      "decode": 27.91,
+      "raw": true,
+      "check": 15.01,
+      "demucs": 13672.85,
+      "musical": true,
+      "checkMono": 13.2,
+      "pitch": 1671.91,
+      "notes": 16,
+      "pass": true,
+      "post": 169.98,
+      "arrange": 20.54,
+      "cpu": {
+        "user": 20255893,
+        "system": 2854987
+      },
+      "rss": 1607368
+    }
+  ],
+  "video": [
+    {
+      "profile": "tab",
+      "scanMs": 3141,
+      "tabWorkerMs": 379.9,
+      "neckWorkerMs": 509.3,
+      "frames": 8,
+      "tabFrames": 0,
+      "windows": 0,
+      "handWindows": [],
+      "synchronized": false
+    },
+    {
+      "profile": "solo",
+      "scanMs": 2305.6,
+      "tabWorkerMs": 86.4,
+      "neckWorkerMs": 405.0,
+      "frames": 9,
+      "tabFrames": 0,
+      "windows": 3,
+      "handWindows": [
+        {
+          "time": 0.23,
+          "low": 3,
+          "high": 4
+        },
+        {
+          "time": 0.83,
+          "low": 3,
+          "high": 4
+        },
+        {
+          "time": 1.37,
+          "low": 3,
+          "high": 4
+        }
+      ],
+      "synchronized": false
+    },
+    {
+      "profile": "tab",
+      "scanMs": 2203.7,
+      "tabWorkerMs": 277.5,
+      "neckWorkerMs": 274.9,
+      "frames": 9,
+      "tabFrames": 0,
+      "windows": 0,
+      "handWindows": [],
+      "synchronized": false
+    },
+    {
+      "profile": "solo",
+      "scanMs": 1971.5,
+      "tabWorkerMs": 113.0,
+      "neckWorkerMs": 322.1,
+      "frames": 9,
+      "tabFrames": 0,
+      "windows": 3,
+      "handWindows": [
+        {
+          "time": 0.23,
+          "low": 3,
+          "high": 4
+        },
+        {
+          "time": 0.77,
+          "low": 3,
+          "high": 4
+        },
+        {
+          "time": 1.3,
+          "low": 4,
+          "high": 4
+        }
+      ],
+      "synchronized": false
+    },
+    {
+      "profile": "tab",
+      "scanMs": 2537.8,
+      "tabWorkerMs": 293.4,
+      "neckWorkerMs": 301.7,
+      "frames": 9,
+      "tabFrames": 0,
+      "windows": 0,
+      "handWindows": [],
+      "synchronized": false
+    },
+    {
+      "profile": "solo",
+      "scanMs": 1772.2,
+      "tabWorkerMs": 89.2,
+      "neckWorkerMs": 279.8,
+      "frames": 9,
+      "tabFrames": 0,
+      "windows": 3,
+      "handWindows": [
+        {
+          "time": 0.17,
+          "low": 11,
+          "high": 13
+        },
+        {
+          "time": 0.67,
+          "low": 11,
+          "high": 13
+        },
+        {
+          "time": 1.27,
+          "low": 12,
+          "high": 13
+        }
+      ],
+      "synchronized": false
+    }
+  ],
+  "validation": {
+    "audioFolder": "audio_mono-mic",
+    "sensitivity": "normal",
+    "summary": {
+      "tracks": 12,
+      "referenceNotes": 191.58333333333334,
+      "detectedNotes": 140.25,
+      "precision": 0.8321279621845911,
+      "recall": 0.73264856048815,
+      "f1": 0.7619208872924196,
+      "stringAccuracy": 0.5784959995664025,
+      "fingeringAccuracy": 0.6598892230694552,
+      "fragmentation": 1.1504033349466738,
+      "offsetF1": 0.4920520522515501,
+      "rhythmError": 0.028925758589816646,
+      "chordAccuracy": 0.7448199798541371,
+      "unmatched": {
+        "restart": 81,
+        "neighbour": 32,
+        "overtone": 39,
+        "noise": 98
+      }
+    },
+    "results": [
+      {
+        "track": "00_Funk1-114-Ab_comp",
+        "referenceNotes": 307,
+        "detectedNotes": 202,
+        "precision": 0.900990099009901,
+        "recall": 0.5928338762214984,
+        "f1": 0.7151277013752455,
+        "stringAccuracy": 0.7747252747252747,
+        "fingeringAccuracy": 0.8599348534201955,
+        "fragmentation": 1.1106194690265487,
+        "offsetF1": 0.3772102161100196,
+        "rhythmError": 0.026814956196218542,
+        "chordAccuracy": 0.5772357723577236,
+        "unmatched": {
+          "restart": 4,
+          "neighbour": 5,
+          "overtone": 0,
+          "noise": 11
+        }
+      },
+      {
+        "track": "00_Funk1-114-Ab_solo",
+        "referenceNotes": 58,
+        "detectedNotes": 57,
+        "precision": 0.7894736842105263,
+        "recall": 0.7758620689655172,
+        "f1": 0.7826086956521741,
+        "stringAccuracy": 0.4444444444444444,
+        "fingeringAccuracy": 0.2413793103448276,
+        "fragmentation": 1.0188679245283019,
+        "offsetF1": 0.5565217391304348,
+        "rhythmError": 0.020350015800922883,
+        "chordAccuracy": null,
+        "unmatched": {
+          "restart": 3,
+          "neighbour": 0,
+          "overtone": 5,
+          "noise": 4
+        }
+      },
+      {
+        "track": "00_Funk3-112-C#_comp",
+        "referenceNotes": 492,
+        "detectedNotes": 295,
+        "precision": 0.9186440677966101,
+        "recall": 0.5508130081300813,
+        "f1": 0.6886912325285895,
+        "stringAccuracy": 0.39114391143911437,
+        "fingeringAccuracy": 0.8780487804878049,
+        "fragmentation": 1.3016759776536313,
+        "offsetF1": 0.40660736975857686,
+        "rhythmError": 0.04476737528454677,
+        "chordAccuracy": 0.6821192052980133,
+        "unmatched": {
+          "restart": 8,
+          "neighbour": 4,
+          "overtone": 3,
+          "noise": 9
+        }
+      },
+      {
+        "track": "00_Funk3-112-C#_solo",
+        "referenceNotes": 144,
+        "detectedNotes": 129,
+        "precision": 0.8837209302325582,
+        "recall": 0.7916666666666666,
+        "f1": 0.8351648351648352,
+        "stringAccuracy": 0.6929824561403509,
+        "fingeringAccuracy": 0.7222222222222222,
+        "fragmentation": 1.0671641791044777,
+        "offsetF1": 0.6446886446886447,
+        "rhythmError": 0.022244621983800172,
+        "chordAccuracy": null,
+        "unmatched": {
+          "restart": 2,
+          "neighbour": 4,
+          "overtone": 6,
+          "noise": 3
+        }
+      },
+      {
+        "track": "00_Jazz1-130-D_comp",
+        "referenceNotes": 206,
+        "detectedNotes": 157,
+        "precision": 0.8726114649681529,
+        "recall": 0.6650485436893204,
+        "f1": 0.7548209366391185,
+        "stringAccuracy": 0.32116788321167883,
+        "fingeringAccuracy": 0.6601941747572816,
+        "fragmentation": 1.264367816091954,
+        "offsetF1": 0.39669421487603307,
+        "rhythmError": 0.034936718122950516,
+        "chordAccuracy": 0.711340206185567,
+        "unmatched": {
+          "restart": 9,
+          "neighbour": 3,
+          "overtone": 3,
+          "noise": 5
+        }
+      },
+      {
+        "track": "00_Jazz1-130-D_solo",
+        "referenceNotes": 57,
+        "detectedNotes": 72,
+        "precision": 0.75,
+        "recall": 0.9473684210526315,
+        "f1": 0.8372093023255814,
+        "stringAccuracy": 0.5555555555555556,
+        "fingeringAccuracy": 0.6666666666666666,
+        "fragmentation": 1.0185185185185186,
+        "offsetF1": 0.6046511627906976,
+        "rhythmError": 0.013960807068358339,
+        "chordAccuracy": null,
+        "unmatched": {
+          "restart": 0,
+          "neighbour": 1,
+          "overtone": 4,
+          "noise": 13
+        }
+      },
+      {
+        "track": "00_Jazz3-137-Eb_comp",
+        "referenceNotes": 213,
+        "detectedNotes": 191,
+        "precision": 0.7539267015706806,
+        "recall": 0.676056338028169,
+        "f1": 0.7128712871287128,
+        "stringAccuracy": 0.6111111111111112,
+        "fingeringAccuracy": 0.784037558685446,
+        "fragmentation": 1.324022346368715,
+        "offsetF1": 0.3663366336633664,
+        "rhythmError": 0.03550497949357023,
+        "chordAccuracy": 0.6666666666666666,
+        "unmatched": {
+          "restart": 12,
+          "neighbour": 5,
+          "overtone": 8,
+          "noise": 22
+        }
+      },
+      {
+        "track": "00_Jazz3-137-Eb_solo",
+        "referenceNotes": 63,
+        "detectedNotes": 80,
+        "precision": 0.75,
+        "recall": 0.9523809523809523,
+        "f1": 0.8391608391608391,
+        "stringAccuracy": 0.4,
+        "fingeringAccuracy": 0.5238095238095238,
+        "fragmentation": 1.1129032258064515,
+        "offsetF1": 0.6013986013986015,
+        "rhythmError": 0.019925494007144273,
+        "chordAccuracy": null,
+        "unmatched": {
+          "restart": 6,
+          "neighbour": 4,
+          "overtone": 3,
+          "noise": 7
+        }
+      },
+      {
+        "track": "00_Rock1-130-A_comp",
+        "referenceNotes": 403,
+        "detectedNotes": 154,
+        "precision": 0.8831168831168831,
+        "recall": 0.337468982630273,
+        "f1": 0.488330341113106,
+        "stringAccuracy": 0.9705882352941176,
+        "fingeringAccuracy": 0.8833746898263027,
+        "fragmentation": 1.18562874251497,
+        "offsetF1": 0.1220825852782765,
+        "rhythmError": 0.0372231960268774,
+        "chordAccuracy": 0.9058823529411765,
+        "unmatched": {
+          "restart": 13,
+          "neighbour": 0,
+          "overtone": 0,
+          "noise": 5
+        }
+      },
+      {
+        "track": "00_Rock1-130-A_solo",
+        "referenceNotes": 88,
+        "detectedNotes": 90,
+        "precision": 0.7888888888888889,
+        "recall": 0.8068181818181818,
+        "f1": 0.797752808988764,
+        "stringAccuracy": 0.2112676056338028,
+        "fingeringAccuracy": 0.19318181818181818,
+        "fragmentation": 1.144578313253012,
+        "offsetF1": 0.5842696629213482,
+        "rhythmError": 0.02220229246162475,
+        "chordAccuracy": null,
+        "unmatched": {
+          "restart": 2,
+          "neighbour": 5,
+          "overtone": 5,
+          "noise": 7
+        }
+      },
+      {
+        "track": "00_SS1-100-C#_comp",
+        "referenceNotes": 204,
+        "detectedNotes": 186,
+        "precision": 0.8655913978494624,
+        "recall": 0.7892156862745098,
+        "f1": 0.8256410256410256,
+        "stringAccuracy": 1,
+        "fingeringAccuracy": 0.9901960784313726,
+        "fragmentation": 1.1136363636363635,
+        "offsetF1": 0.5128205128205128,
+        "rhythmError": 0.05577109409618286,
+        "chordAccuracy": 0.9256756756756757,
+        "unmatched": {
+          "restart": 17,
+          "neighbour": 1,
+          "overtone": 2,
+          "noise": 5
+        }
+      },
+      {
+        "track": "00_SS1-100-C#_solo",
+        "referenceNotes": 64,
+        "detectedNotes": 70,
+        "precision": 0.8285714285714286,
+        "recall": 0.90625,
+        "f1": 0.8656716417910447,
+        "stringAccuracy": 0.5689655172413793,
+        "fingeringAccuracy": 0.515625,
+        "fragmentation": 1.1428571428571428,
+        "offsetF1": 0.7313432835820896,
+        "rhythmError": 0.013407552535602996,
+        "chordAccuracy": null,
+        "unmatched": {
+          "restart": 5,
+          "neighbour": 0,
+          "overtone": 0,
+          "noise": 7
+        }
+      }
+    ]
+  },
+  "measure": [
+    {
+      "input": "audio.wav",
+      "instrument": "guitar",
+      "isolated": false,
+      "seconds": 5,
+      "minPitch": 79,
+      "ranges": [
+        {
+          "range": [
+            0,
+            5
+          ],
+          "written": {
+            "notes": 21,
+            "high": 0
+          },
+          "detected": {
+            "notes": 21,
+            "high": 0
+          },
+          "bowed": {
+            "notes": 0,
+            "high": 0
+          }
+        }
+      ],
+      "elapsedSeconds": 1
+    },
+    {
+      "input": "tab.mkv",
+      "instrument": "guitar",
+      "isolated": false,
+      "seconds": 5,
+      "minPitch": 79,
+      "ranges": [
+        {
+          "range": [
+            0,
+            5
+          ],
+          "written": {
+            "notes": 17,
+            "high": 0
+          },
+          "detected": {
+            "notes": 17,
+            "high": 0
+          },
+          "bowed": {
+            "notes": 0,
+            "high": 0
+          }
+        }
+      ],
+      "elapsedSeconds": 1
+    },
+    {
+      "input": "solo.mkv",
+      "instrument": "guitar",
+      "isolated": false,
+      "seconds": 5,
+      "minPitch": 79,
+      "ranges": [
+        {
+          "range": [
+            0,
+            5
+          ],
+          "written": {
+            "notes": 17,
+            "high": 0
+          },
+          "detected": {
+            "notes": 17,
+            "high": 0
+          },
+          "bowed": {
+            "notes": 0,
+            "high": 0
+          }
+        }
+      ],
+      "elapsedSeconds": 1
+    }
+  ],
+  "pairedRuns": [
+    {
+      "input": "long.wav",
+      "isolate": "off",
+      "decode": 113.75,
+      "musical": true,
+      "checkMono": 105.55,
+      "pitch": 5146.12,
+      "notes": 165,
+      "pass": true,
+      "post": 1803.3,
+      "arrange": 27.47,
+      "cpu": {
+        "user": 7602133,
+        "system": 327691
+      },
+      "rss": 560784
+    },
+    {
+      "input": "tab.mkv",
+      "isolate": "on",
+      "decode": 52.25,
+      "raw": true,
+      "check": 15.23,
+      "demucs": 10588.91,
+      "musical": true,
+      "checkMono": 16.77,
+      "pitch": 847.7,
+      "notes": 16,
+      "pass": true,
+      "post": 81.88,
+      "arrange": 9.7,
+      "cpu": {
+        "user": 20571057,
+        "system": 831537
+      },
+      "rss": 1571776
+    }
+  ],
+  "tensorMemory": [
+    {
+      "input": "hand.mkv",
+      "frames": 430,
+      "tensors": 293,
+      "bytes": 6976904
+    },
+    {
+      "input": "00_BN1-129-Eb_comp_mic.wav",
+      "frames": 1919,
+      "tensors": 441,
+      "bytes": 29675760
+    },
+    {
+      "input": "00_BN1-129-Eb_solo_mic.wav",
+      "frames": 1919,
+      "tensors": 589,
+      "bytes": 52374616
+    },
+    {
+      "input": "00_BN1-147-Gb_comp_mic.wav",
+      "frames": 1684,
+      "tensors": 727,
+      "bytes": 73347904
+    },
+    {
+      "input": "00_BN1-147-Gb_solo_mic.wav",
+      "frames": 1684,
+      "tensors": 865,
+      "bytes": 94321192
+    },
+    {
+      "input": "00_BN2-131-B_comp_mic.wav",
+      "frames": 2520,
+      "tensors": 1053,
+      "bytes": 123624504
+    },
+    {
+      "input": "00_BN2-131-B_solo_mic.wav",
+      "frames": 2520,
+      "tensors": 1241,
+      "bytes": 152927816
+    },
+    {
+      "input": "00_BN2-166-Ab_comp_mic.wav",
+      "frames": 1989,
+      "tensors": 1399,
+      "bytes": 176970752
+    },
+    {
+      "input": "00_BN2-166-Ab_solo_mic.wav",
+      "frames": 1989,
+      "tensors": 1557,
+      "bytes": 201013688
+    },
+    {
+      "input": "00_BN3-119-G_comp_mic.wav",
+      "frames": 2774,
+      "tensors": 1765,
+      "bytes": 233443160
+    },
+    {
+      "input": "00_BN3-119-G_solo_mic.wav",
+      "frames": 2774,
+      "tensors": 1973,
+      "bytes": 265872632
+    },
+    {
+      "input": "00_BN3-154-E_comp_mic.wav",
+      "frames": 2144,
+      "tensors": 2141,
+      "bytes": 291585008
+    },
+    {
+      "input": "00_BN3-154-E_solo_mic.wav",
+      "frames": 2144,
+      "tensors": 2309,
+      "bytes": 317297384
+    }
+  ]
+}

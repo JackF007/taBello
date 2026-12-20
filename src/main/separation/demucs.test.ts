@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { RATE, renderStrings } from '../transcription/testing/strings';
-import { DEMUCS_SAMPLE_RATE, halveSampleRate, separateSource } from './demucs';
+import { createHalfRateSink, DEMUCS_SAMPLE_RATE, halveSampleRate, separateSource } from './demucs';
 
 const require = createRequire(import.meta.url);
 // The Node entry point lives in dist/, next to the WebAssembly files.
@@ -25,6 +25,17 @@ const correlation = (a: Float32Array, b: Float32Array) => {
 const upsample = (x: Float32Array) => Float32Array.from({ length: x.length * 2 }, (_, i) => x[i >> 1]);
 
 describe('halveSampleRate', () => {
+  it('keeps phase and FIR history across short, odd and even stretches', () => {
+    const input = Float32Array.from({ length: 1023 }, (_, i) => Math.sin(i / 5));
+    const sink = createHalfRateSink(input.length);
+    let at = 0;
+    for (const n of [1, 3, 5, 33, 300, 127, 2, 552]) {
+      sink.write(input.subarray(at, at + n));
+      at += n;
+    }
+    expect(sink.finish()).toEqual(halveSampleRate(input));
+  });
+
   it('keeps low frequencies and removes those above the new Nyquist frequency', () => {
     const tone = (hz: number) => Float32Array.from({ length: 44100 }, (_, i) => Math.sin((2 * Math.PI * hz * i) / 44100));
     const rms = (x: Float32Array) => Math.sqrt(x.slice(100, -100).reduce((s, v) => s + v * v, 0) / (x.length - 200));

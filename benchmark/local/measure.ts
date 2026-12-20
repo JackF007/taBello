@@ -12,11 +12,15 @@ import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import ffmpegPath from 'ffmpeg-static';
+import { assessNotes } from '../../src/shared/music-signal';
 import type { NoteEvent } from '../../src/shared/ipc';
 import { INSTRUMENTS, isInstrumentId, type InstrumentId } from '../../src/shared/instruments';
-import { DEMUCS_SAMPLE_RATE, halveSampleRate, separateParts, type DemucsSource } from '../../src/main/separation/demucs';
+import { createHalfRateSink, DEMUCS_SAMPLE_RATE, separateParts, type DemucsSource } from '../../src/main/separation/demucs';
 import { splitBowed } from '../../src/main/transcription/bowed';
-import { decodeAudio, decodeStereoPlanar, detectNotes, SAMPLE_RATE } from '../../src/main/transcription/pipeline';
+import { arrange } from '../../src/renderer/src/lib/music/arrange';
+import { estimateTempo } from '../../src/renderer/src/lib/music/theory';
+import { checkAudioSignal, hasMusicalNotes } from '../../src/main/transcription/musicCheck';
+import { decodeAudio, decodeStereoPlanar, modelActivations, notesFromActivations, SAMPLE_RATE } from '../../src/main/transcription/pipeline';
 
 const require = createRequire(import.meta.url);
 const assets = {
@@ -53,34 +57,63 @@ function parseArgs(argv: string[]) {
   return options;
 }
 
+const timingsMs: Record<string, number> = {};
+let rawMusical: boolean | undefined;
+const started = performance.now();
+const cpuStart = process.cpuUsage();
+let last = started;
+function mark(stage: string) {
+  const now = performance.now();
+  timingsMs[stage] = Number((now - last).toFixed(2));
+  last = now;
+}
+
 async function audioOf(options: ReturnType<typeof parseArgs>): Promise<Float32Array> {
-  if (!options.isolate) return decodeAudio(ffmpegPath!, options.input);
+  if (!options.isolate) {
+    const mono = await decodeAudio(ffmpegPath!, options.input);
+    mark('decode');
+    return mono;
+  }
   const { left, right } = await decodeStereoPlanar(ffmpegPath!, options.input, { sampleRate: DEMUCS_SAMPLE_RATE });
+  mark('decode');
+  rawMusical = checkAudioSignal(left, DEMUCS_SAMPLE_RATE).musical || checkAudioSignal(right, DEMUCS_SAMPLE_RATE).musical;
+  mark('checkMix');
   // The part the app separates for this instrument (a four-part model gives "other" instead).
   const part: DemucsSource = options.instrument === 'bass' ? 'bass' : 'guitar';
-  const isolated = new Float32Array(left.length);
-  let at = 0;
+  const isolated = createHalfRateSink(left.length);
   await separateParts(
     left,
     right,
     [part],
     { modelPath: options.model, wasmDir: path.dirname(require.resolve('onnxruntime-web')), threads: Math.min(8, availableParallelism()) },
     (_part, samples) => {
-      isolated.set(samples, at);
-      at += samples.length;
+      isolated.write(samples);
     },
   );
-  return halveSampleRate(isolated);
+  const mono = isolated.finish();
+  mark('demucs');
+  return mono;
 }
 
 const options = parseArgs(process.argv.slice(2));
-const started = Date.now();
 const audio = await audioOf(options);
 const { minHz, maxHz } = INSTRUMENTS[options.instrument];
-const detected = await detectNotes(audio, { assets, minHz, maxHz, sensitivity: 'normal' });
+// Measure all stages even if a guard would reject the input in the desktop app.
+const signal = checkAudioSignal(audio, SAMPLE_RATE);
+mark('checkMono');
+const activations = await modelActivations(audio, { assets });
+mark('basicPitch');
+const detected = notesFromActivations(activations, { minHz, maxHz, sensitivity: 'normal' });
 const fretted = options.instrument !== 'bass';
 const { plucked, bowed } = fretted ? splitBowed(audio, SAMPLE_RATE, detected) : { plucked: detected, bowed: [] as NoteEvent[] };
 const duration = audio.length / SAMPLE_RATE;
+const passesMusicCheck = rawMusical !== false && signal.musical && assessNotes(detected, duration) !== 'none' && hasMusicalNotes(detected, duration, signal.windows);
+mark('post');
+const { tunings, frets } = INSTRUMENTS[options.instrument];
+const { bpm, offset } = estimateTempo(plucked);
+const arrangement = arrange(plucked, { tuning: tunings[0].strings, frets, bpm, offset });
+mark('arrange');
+const cpu = process.cpuUsage(cpuStart);
 const ranges = options.ranges.length ? options.ranges : [[0, duration] as [number, number]];
 const count = (notes: NoteEvent[], [from, to]: [number, number]) => {
   const inside = notes.filter((n) => n.start >= from && n.start < to);
@@ -101,7 +134,12 @@ console.log(
         detected: count(detected, range),
         bowed: count(bowed, range),
       })),
-      elapsedSeconds: Math.round((Date.now() - started) / 1000),
+      passesMusicCheck,
+      droppedNotes: arrangement.droppedNotes,
+      timingsMs,
+      cpuMs: Math.round((cpu.user + cpu.system) / 1000),
+      peakRssMiB: Math.round(process.resourceUsage().maxRSS / 1024),
+      elapsedSeconds: Number(((last - started) / 1000).toFixed(3)),
     },
     null,
     2,

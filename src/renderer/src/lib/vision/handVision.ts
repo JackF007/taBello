@@ -348,7 +348,7 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
   let tabWorker: Worker | null = null;
 
   try {
-    if (!video.videoWidth || !Number.isFinite(video.duration)) return { version: 4, windows: [], frames, closeUps };
+    if (!video.videoWidth || !Number.isFinite(video.duration)) return { version: 5, windows: [], frames, closeUps };
 
     // Cap the largest dimension (handles portrait 9:16 videos without 3× pixel overhead).
     const scale = Math.min(1, WIDTH / Math.max(video.videoWidth, video.videoHeight));
@@ -381,9 +381,10 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
       });
 
     // The tab, at the video's own size (its numbers are small).
-    const tabScale = Math.min(1, TAB_WIDTH / video.videoWidth);
-    const tabWidth = Math.round(video.videoWidth * tabScale);
-    const tabHeight = Math.round(video.videoHeight * tabScale);
+    // Bound portrait and landscape buffers alike, including very tall phone footage.
+    const tabScale = Math.min(1, TAB_WIDTH / Math.max(video.videoWidth, video.videoHeight));
+    const tabWidth = Math.max(1, Math.round(video.videoWidth * tabScale));
+    const tabHeight = Math.max(1, Math.round(video.videoHeight * tabScale));
     const tabCanvas = document.createElement('canvas');
     tabCanvas.width = tabWidth;
     tabCanvas.height = tabHeight;
@@ -420,7 +421,7 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
     let cachedNeckTime = -Infinity;
     let cachedCropKey = '';
     let framesSinceNeckVerify = 0;
-    const getStep = () => (tabSeen || withoutTab < TAB_GIVE_UP ? STEP : HAND_ONLY_STEP);
+    const getStep = () => (withoutTab < TAB_GIVE_UP ? STEP : HAND_ONLY_STEP);
     try {
       await everyStep(
         video,
@@ -431,7 +432,7 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
 
             // Decide whether to probe for an on-screen tab and whether to run neck detection or
             // reuse the stabilized stationary-camera neck. Both Web Workers run in parallel when needed.
-            const wantTab = tabSeen || withoutTab < TAB_GIVE_UP || frames % 8 === 0;
+            const wantTab = withoutTab < TAB_GIVE_UP || frames % 8 === 0;
             const tabPromise = wantTab ? readTab(frames) : Promise.resolve(null);
 
             const cropTop = lastTabCrop?.top ?? 0;
@@ -443,7 +444,9 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
             if (hands) {
               const pixels = context.getImageData(0, cropTop, width, cropHeight);
               currentThumb = frameThumb(pixels.data, width, cropHeight);
-              stationary = cachedNeck !== null && cachedThumb !== null && cachedCropKey === cropKey && thumbMad(currentThumb, cachedThumb) < STATIONARY_MAD;
+              // Only a new detection refreshes the deadline, never a cache hit.
+              stationary = cachedNeck !== null && cachedThumb !== null && cachedCropKey === cropKey &&
+                time - cachedNeckTime <= NECK_HOLD_SECONDS && thumbMad(currentThumb, cachedThumb) < STATIONARY_MAD;
               if (stationary && framesSinceNeckVerify < NECK_REVERIFY_EVERY - 1) {
                 framesSinceNeckVerify++;
                 neckPromise = Promise.resolve(cachedNeck);
@@ -461,6 +464,8 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
                 if (!tabSeen) onInsight?.({ kind: 'tab-detected' });
                 tabSeen = true;
                 tabFrames++;
+                withoutTab = 0;
+                lastTabCrop = null;
                 // Crop out the tab strip when searching for the guitar neck so the tab's crisp
                 // horizontal lines do not hide the strings of the real instrument.
                 const scaleY = height / tabHeight;
@@ -470,6 +475,7 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
                 else if (height - staffBottom > height * 0.4) lastTabCrop = { top: staffBottom, height: Math.max(40, height - staffBottom) };
               } else {
                 withoutTab++;
+                if (withoutTab >= 2) lastTabCrop = null;
               }
             }
 
@@ -480,9 +486,7 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
                 cachedThumb = currentThumb;
                 cachedNeckTime = time;
                 cachedCropKey = cropKey;
-              } else if (detectedNeck) {
-                cachedNeckTime = time;
-              } else if (stationary && cachedNeck && time - cachedNeckTime <= NECK_HOLD_SECONDS) {
+              } else if (stationary && cachedNeck) {
                 // Stationary camera where fingers briefly occluded strings/nut: hold stabilized neck.
                 activeNeck = cachedNeck;
               } else if (!stationary) {
@@ -553,7 +557,12 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
     high: Math.max(...obs.frets),
   }));
   // A close-up lasts: a neck seen in one frame alone is more likely something else (a wide shot).
-  const lasting = windows.filter((w) => closeUpTimes.some((t) => t !== w.time && Math.abs(t - w.time) <= SHOT_SECONDS));
+  // Both lists are chronological. Only the neighbours of this close-up can be nearest.
+  let shot = 0;
+  const lasting = windows.filter(({ time }) => {
+    while (shot < closeUpTimes.length && closeUpTimes[shot] < time) shot++;
+    return time - closeUpTimes[shot - 1] <= SHOT_SECONDS || closeUpTimes[shot + 1] - time <= SHOT_SECONDS;
+  });
   const tab = tabSeen ? followTab(tabSamples, stringCount) : null;
-  return { version: 4, windows: lasting, frames, closeUps, ...(tab ? { tab } : {}) };
+  return { version: 5, windows: lasting, frames, closeUps, ...(tab ? { tab } : {}) };
 }

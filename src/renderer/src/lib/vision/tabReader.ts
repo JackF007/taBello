@@ -1,5 +1,5 @@
 // Reads a tab shown in a video. Many lessons run a tab (Guitar Pro, Songsterr…) under or over the
-// player: black fret numbers on the lines of the strings, bar lines, and the bar being played on a
+// player: contrasting fret numbers on the lines of the strings, bar lines, and the bar being played on a
 // tinted background. From one frame: where the tab is, its bars, its numbers and the highlighted
 // bar. Plain image processing, no model; tabTimeline.ts follows the frames in time.
 import { GLYPH_TEMPLATES } from './tabGlyphs';
@@ -57,23 +57,39 @@ function median(values: Float32Array | number[]): number {
   return sorted[sorted.length >> 1] ?? 0;
 }
 
-/** How much darker than its row's paper each pixel is (0 where the row is not light paper). */
-function inkOf(gray: Float32Array, width: number, height: number): Float32Array {
-  // The paper of a row is its typical brightness, or that of rows just above or below: a staff line
-  // fills most of its own row.
-  const rowMedian = new Float32Array(height);
-  const sample = new Float32Array(Math.ceil(width / 2));
+/** Row medians from a reusable byte histogram. No per-row allocation or sorting at 720p. */
+function paperRows(gray: Float32Array, width: number, height: number) {
+  const rows = new Uint8Array(height);
+  const hist = new Uint32Array(256);
+  const middle = Math.ceil(width / 2) >> 1;
   for (let y = 0; y < height; y++) {
-    for (let k = 0; k < sample.length; k++) sample[k] = gray[y * width + Math.min(width - 1, k * 2)];
-    rowMedian[y] = median(sample);
+    hist.fill(0);
+    for (let x = 0; x < width; x += 2) hist[Math.round(gray[y * width + x])]++;
+    let k = 0;
+    for (let n = hist[0]; n <= middle && k < 255; ) n += hist[++k];
+    rows[y] = k;
   }
+  return rows;
+}
+
+/** Positive contrast against the local paper. A staff line can fill most of its own row. */
+function inkOf(gray: Float32Array, rows: Uint8Array, width: number, height: number) {
   const ink = new Float32Array(width * height);
-  // Look past the thickest possible staff line (at 1080p+ a line can be 4–6 rows thick).
   const probe = Math.max(3, Math.round(Math.max(width / 320, height / 180)));
   for (let y = 0; y < height; y++) {
-    const paper = Math.max(rowMedian[y], rowMedian[Math.max(0, y - probe)], rowMedian[Math.min(height - 1, y + probe)]);
-    if (paper < 170) continue;
-    for (let x = 0; x < width; x++) ink[y * width + x] = Math.max(0, paper - gray[y * width + x]);
+    const above = rows[Math.max(0, y - probe)];
+    const below = rows[Math.min(height - 1, y + probe)];
+    const paper = Math.max(rows[y], above, below);
+    if (paper >= 170) {
+      for (let x = y * width; x < (y + 1) * width; x++) ink[x] = Math.max(0, paper - gray[x]);
+    } else if (Math.max(above, below) <= 85) {
+      // Dark players use very faint grey rules. Boost those while retaining white digit detail.
+      const background = Math.min(rows[y], above, below);
+      for (let x = y * width; x < (y + 1) * width; x++) {
+        const contrast = gray[x] - background;
+        if (contrast > 0) ink[x] = contrast + Math.min(20, contrast);
+      }
+    }
   }
   return ink;
 }
@@ -104,6 +120,13 @@ function findStaff(ink: Float32Array, width: number, height: number, strings: nu
       centres.push({ y: sum / weight, share: weight / (end - y + 1) });
     }
     y = end;
+  }
+  // A slide or vibrato arc can run almost parallel to a rule. Suppress weaker
+  // neighbours closer than the minimum spacing instead of splitting the staff.
+  for (let i = centres.length - 1; i > 0; i--) {
+    if (centres[i].y - centres[i - 1].y < 6) {
+      centres.splice(centres[i].share > centres[i - 1].share ? i - 1 : i, 1);
+    }
   }
   const maxSpacing = Math.max(60, Math.round(height * 0.18));
   let best: { lines: number[]; score: number } | null = null;
@@ -466,7 +489,7 @@ function trimFaintEdges(blob: Blob, ink: Float32Array, width: number): Blob {
 /** Called with each mark looked at, when tuning the reader. */
 export type TabDebug = (mark: { left: number; right: number; top: number; bottom: number; line: number; char: string; score: number; kept: boolean }) => void;
 
-function readNumbers(ink: Float32Array, width: number, height: number, staff: TabStaff, bars: number[], blobs: Blob[], debug?: TabDebug): TabNumber[] {
+function readNumbers(ink: Float32Array, width: number, height: number, staff: TabStaff, bars: number[], blobs: Blob[], dark: boolean, debug?: TabDebug): TabNumber[] {
   const s = staff.spacing;
   const halfLine = Math.max(1, Math.round(s * 0.12));
   const stemMargin = Math.max(2, Math.round(s * 0.2));
@@ -498,7 +521,7 @@ function readNumbers(ink: Float32Array, width: number, height: number, staff: Ta
         return ink[y * width + cx] > INKED || (cx > 0 && ink[y * width + cx - 1] > INKED) || (cx + 1 < width && ink[y * width + cx + 1] > INKED);
       }).filter(Boolean).length >= 2;
     const stem = (thin && hitsTop && hitsBottom) || stemContinuesBelow;
-    if (h < 0.55 * s || h > 1.15 * s || w > 1.1 * s || w < 0.2 * s || h / w < 0.75 || line < 0 || stem || blob.right < clefEnd) {
+    if (h < (dark ? 0.36 : 0.55) * s || h > 1.15 * s || w > 1.1 * s || w < 0.2 * s || h / w < 0.75 || line < 0 || stem || blob.right < clefEnd) {
       if (h >= 0.3 * s) debug?.({ left: blob.left, right: blob.right, top: blob.top, bottom: blob.bottom, line, char: 'size', score: 0, kept: false });
       continue;
     }
@@ -555,7 +578,7 @@ function readNumbers(ink: Float32Array, width: number, height: number, staff: Ta
  * column's mean paper colour against the unhighlighted paper baseline, so even subtle cream/beige
  * highlights under video compression stand out cleanly.
  */
-function findHighlight(image: RgbaImage, ink: Float32Array, staff: TabStaff): [number, number] | null {
+function findHighlight(image: RgbaImage, ink: Float32Array, staff: TabStaff, dark: boolean): [number, number] | null {
   const { width, height, data } = image;
   // Include the quiet margin just above the top line when it is paper (most players paint the bar
   // highlight across it too, free of notes and staff lines).
@@ -563,7 +586,7 @@ function findHighlight(image: RgbaImage, ink: Float32Array, staff: TabStaff): [n
   const staffBottom = Math.min(height - 1, Math.round(staff.lines[staff.lines.length - 1] + staff.spacing * 0.5));
   const headerTop = Math.max(0, Math.round(staff.lines[0] - staff.spacing * 2.2));
   let top = staffTop;
-  if (headerTop < staffTop) {
+  if (!dark && headerTop < staffTop) {
     let paperRows = 0;
     for (let y = headerTop; y < staffTop; y++) {
       let bright = 0;
@@ -592,11 +615,12 @@ function findHighlight(image: RgbaImage, ink: Float32Array, staff: TabStaff): [n
     let count = 0;
     for (let y = top; y <= staffBottom; y++) {
       const p = y * width + x;
-      if (ink[p] > 18) continue;
+      if (ink[p] > (dark ? 28 : 18)) continue;
       const i = p * 4;
-      const cr = data[i];
-      const cg = data[i + 1];
-      const cb = data[i + 2];
+      const cr = dark ? 255 - data[i] : data[i];
+      const cg = dark ? 255 - data[i + 1] : data[i + 1];
+      const cb = dark ? 255 - data[i + 2] : data[i + 2];
+      if (dark && Math.min(cr, cg, cb) < 170) continue;
       if (Math.max(cr, cg, cb) < 150) continue;
       r += cr;
       g += cg;
@@ -664,10 +688,40 @@ function findHighlight(image: RgbaImage, ink: Float32Array, staff: TabStaff): [n
 /** Reads the tab in a frame, or null when there is none (for an instrument with `strings` strings). */
 export function readTabFrame(image: RgbaImage, strings = 6, debug?: TabDebug): TabFrame | null {
   const { width, height } = image;
-  const ink = inkOf(grayOf(image), width, height);
+  const gray = grayOf(image);
+  const rows = paperRows(gray, width, height);
+  const ink = inkOf(gray, rows, width, height);
   const staff = findStaff(ink, width, height, strings);
   if (!staff) return null;
+  const dark = rows[Math.round(staff.lines[0] + staff.spacing / 2)] <= 85;
+  if (dark) {
+    // A presenter overlaid at either edge can look like a bright grid and even a tinted
+    // bar. Keep the span where the rules themselves stand out from the gaps between them.
+    const gap = Math.max(2, Math.round(staff.spacing * 0.3));
+    const lines = staff.lines.map(Math.round);
+    let left = width;
+    let right = -1;
+    for (let x = staff.left; x <= staff.right; x++) {
+      let visible = 0;
+      for (const y of lines) {
+        const i = y * width + x;
+        const rule = Math.max(gray[i - width] ?? 0, gray[i], gray[i + width] ?? 0);
+        const paper = Math.max(gray[i - gap * width] ?? 0, gray[i + gap * width] ?? 0);
+        if (rule - paper >= 8) visible++;
+      }
+      if (visible >= strings - 1) {
+        left = Math.min(left, x);
+        right = x;
+      }
+    }
+    if (right - left < width * 0.25) return null;
+    staff.left = Math.max(staff.left, left - 2);
+    staff.right = Math.min(staff.right, right + 2);
+  }
   const { bars, columns } = findBars(ink, width, height, staff);
-  const numbers = readNumbers(ink, width, height, staff, bars, blobsOn(ink, width, height, staff, columns), debug);
-  return { staff, bars, numbers, highlight: findHighlight(image, ink, staff) };
+  const numbers = readNumbers(ink, width, height, staff, bars, blobsOn(ink, width, height, staff, columns), dark, debug)
+    .filter((n) => !dark || (n.x >= staff.left && n.x <= staff.right));
+  // A dark fretboard, shelf or mixer grid alone is not evidence of tablature.
+  if (dark && numbers.length < 2) return null;
+  return { staff, bars, numbers, highlight: findHighlight(image, ink, staff, dark) };
 }

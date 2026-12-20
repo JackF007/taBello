@@ -311,7 +311,7 @@ export function isValidVision(value: unknown): value is HandVision {
   const { version, windows, frames, closeUps, tab } = value as Record<string, unknown>;
   const count = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 1_000_000;
   return (
-    (version === 1 || version === 2 || version === 3 || version === 4) &&
+    (version === 1 || version === 2 || version === 3 || version === 4 || version === 5) &&
     (tab === undefined || isValidVideoTab(tab)) &&
     count(frames) &&
     count(closeUps) &&
@@ -478,9 +478,16 @@ export async function applyProjectVideoTab(
     if (!dir || !meta) return null;
     const { tunings } = INSTRUMENTS[meta.settings.instrument];
     if (!tunings.some((t) => t.id === payload.tuningId)) return null;
+    // A background video scan can finish after the first edit or version save.
+    // Never replace a draft, its original transcription or a saved version.
+    try {
+      await access(path.join(dir, ORIGINAL_NOTES));
+      return null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
     const clean = sanitizeNotes(payload.notes);
     await writeJsonAtomic(path.join(dir, 'notes.json'), clean);
-    await rm(path.join(dir, ORIGINAL_NOTES), { force: true });
     await writeJsonAtomic(path.join(dir, METRONOME), {
       clicks: [...payload.metronome.clicks],
       accents: [...payload.metronome.accents],

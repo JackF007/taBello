@@ -141,6 +141,8 @@ interface Fingering {
   bends?: { fret: number; semitones: number }[];
   /** In a lead line, the index finger's fret in the key's first box. */
   home?: number;
+  /** Strings still sounding well into the following attack. */
+  held?: number;
 }
 
 // Written durations, longest first. Triplet values only appear in meters with a triplet feel.
@@ -170,6 +172,8 @@ const LEAD_CONTEXT = 6;
 const OPEN_STRING_IN_LEAD_COST = 1.5;
 // Cost per fret of playing higher on the neck (chords and simple melodies sit low).
 const LOW_NECK_PREFERENCE = 0.15;
+// Damp a ringing string only if the alternative needs a large shift or an awkward stretch.
+const CUT_RINGING_COST = 3;
 // Cost per fret above the 12th (chords and accompaniment rarely go there).
 const HIGH_NECK_COST = 0.5;
 // Lead lines: preference (per note) for the first box of the key.
@@ -456,7 +460,9 @@ function chooseFingerings(candidateLists: Fingering[][], legatoInto: boolean[] =
           legatoInto[i] && previous.notes.length === 1 && candidate.notes.length === 1 && previous.notes[0].string !== candidate.notes[0].string
             ? 8
             : 0;
-        const total = costs[i - 1][k] + reach(hand[i - 1][k], candidate, open[i - 1][k], afterRest[i]).cost + stringChange;
+        const held = previous.held ?? 0;
+        const cutsNote = held !== 0 && candidate.notes.some((n) => (held & (1 << n.string)) !== 0);
+        const total = (cutsNote ? CUT_RINGING_COST : 0) + costs[i - 1][k] + reach(hand[i - 1][k], candidate, open[i - 1][k], afterRest[i]).cost + stringChange;
         if (total < best) [best, bestK] = [total, k];
       });
       costs[i][j] = best + candidate.cost;
@@ -985,6 +991,24 @@ export function arrange(notes: NoteEvent[], options: ArrangeOptions): Arrangemen
     if (!shape) continue;
     entry.candidates = entry.candidates.map((c) => (c.notes.every((n) => shape.frets[n.string] === n.fret) ? prefer(c, SHAPE_PREFERENCE) : c));
   }
+  // A new fret on a string damps the old note. Prefer another string when
+  // a note rings into the next attack, allowing a grid slot of timing error.
+  playable.forEach(({ chord, candidates }, i) => {
+    const next = playable[i + 1]?.chord;
+    if (!next) return;
+    // A quick return to the same pitch often means a hammer-on/pull-off or
+    // a neighbour note on the same string, even if the detector left it ringing.
+    const returning = playable[i + 2]?.chord;
+    const held = new Set(
+      chord.pitches
+        .filter((p) => p.endSlot > next.slot + 1 && !next.pitches.some((q) => q.pitch === p.pitch) &&
+          !(returning && returning.slot < p.endSlot && returning.pitches.some((q) => q.pitch === p.pitch)))
+        .map((p) => p.pitch),
+    );
+    for (const c of candidates) {
+      c.held = c.notes.reduce((mask, n) => held.has(n.pitch) ? mask | (1 << n.string) : mask, 0);
+    }
+  });
   let { chosen, cost } = chooseFingerings(
     playable.map((p) => p.candidates),
     legatoInto,
