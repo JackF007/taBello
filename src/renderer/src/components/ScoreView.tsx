@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlphaTabApi, LayoutMode, LogLevel, model, NotationElement, PlayerMode, ScrollMode, synth } from '@coderline/alphatab';
 import { AudioLines, ChevronLeft, ChevronRight, FlipHorizontal2, Guitar, Hourglass, Loader2, Pause, Play, Repeat, RotateCcw, Square, Timer, X, ZoomIn } from 'lucide-react';
+import { audition } from '@/lib/instrument/audition';
 import Equalizer from '@/components/Equalizer';
 import Fretboard, { type FretboardNote } from '@/components/Fretboard';
 import { Button } from '@/components/ui/button';
@@ -58,7 +59,7 @@ interface ScoreViewProps {
    * first. With a note selected, `alternatives` are the other places it can be played (frets from
    * the nut), and picking one calls `onPick` with its string.
    */
-  neck?: { instrument: InstrumentId; tuning: number[]; strings: string[]; capo: number; frets: number; alternatives?: { string: number; fret: number }[]; onPick?: (string: number) => void };
+  neck?: { instrument: InstrumentId; tuning: number[]; strings: string[]; capo: number; frets: number; alternatives?: { string: number; fret: number }[]; onPick?: (string: number) => void; onMove?: (string: number, fret: number) => void };
   /** Extra controls for the transport bar. */
   controls?: ReactNode;
   /** An extra toolbar row below the transport bar. */
@@ -190,6 +191,12 @@ const ScoreView = ({
   const [hasRange, setHasRange] = useState(false);
   const [in3D, setIn3D] = useState(false);
   const [full, setFull] = useState(false);
+  const [wireframe, setWireframe] = useState(false);
+  const [tone, setTone] = useState(0.65);
+  const [picked, setPicked] = useState<FretboardNote | null>(null);
+  const fretAudio = useRef<AudioContext | null>(null);
+  useEffect(() => () => { void fretAudio.current?.close(); }, []);
+  useEffect(() => { setPicked(null); }, [isPlaying, in3D, selected, neck?.tuning, neck?.capo]);
   const [flipped, setFlipped] = useState(false);
   const [resetView, setResetView] = useState(0);
   const [followFrets, setFollowFrets] = useState(false);
@@ -1121,6 +1128,8 @@ const ScoreView = ({
                       className="h-6 rounded-full px-2.5 text-xs">{name}</ToggleGroupItem>
                   ))}
                 </ToggleGroup>
+                <Toggle pressed={wireframe} onPressedChange={setWireframe} aria-label="Wireframe"
+                  title="Show the instrument mesh" className="h-6 rounded-full px-2 text-xs">Wireframe</Toggle>
                 <Toggle pressed={flipped} onPressedChange={setFlipped} aria-label="Flip instrument"
                   title="Switch between a player's view and a front view" className="h-6 w-6 p-0">
                   <FlipHorizontal2 className="h-3.5 w-3.5" />
@@ -1144,7 +1153,7 @@ const ScoreView = ({
               </div>
             )}
             <div className="flex flex-wrap gap-2 font-medium tabular-nums" data-testid="live-notes">
-              {(chosen && !isPlaying ? [chosen] : playing).map((n, i) => {
+              {(picked && in3D && !isPlaying ? [picked] : chosen && !isPlaying ? [chosen] : playing).map((n, i) => {
                 const open = neck.tuning[n.string];
                 if (open === undefined) return null;
                 const name = alphaTexPitch(open + n.fret).toUpperCase().replace('#', '♯');
@@ -1155,7 +1164,28 @@ const ScoreView = ({
                 );
               })}
             </div>
-            {in3D && !followFrets && <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">Drag to rotate · Scroll to zoom</span>}
+            {in3D && picked && !isPlaying && (
+              <div className="flex items-center gap-2 text-xs">
+                <label className="flex items-center gap-1">Preview tone
+                  <input type="range" min="0.05" max="1" step="0.05" value={tone} className="w-16 accent-fire"
+                    onChange={(e) => {
+                      const value = Number(e.target.value);
+                      setTone(value);
+                      if (fretAudio.current) audition(fretAudio.current, neck.tuning[picked.string] + picked.fret, value);
+                    }} />
+                </label>
+                {selected && neck.onMove && (
+                  <Button size="sm" className="h-6 text-xs" onClick={() => {
+                    neck.onMove?.(picked.string, picked.fret);
+                    setPicked(null);
+                  }}>Replace selected note</Button>
+                )}
+                <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Close fret preview" onClick={() => setPicked(null)}>
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            )}
+            {in3D && !picked && !followFrets && <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">Click a fret to play · Drag to rotate · Scroll to zoom</span>}
             {followFrets && nextAttack && (
               <button type="button" className="ml-auto shrink-0 rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-secondary"
                 title="Pause on the next note or chord" onClick={() => stepTo(nextAttack)} data-testid="upcoming-notes">
@@ -1170,7 +1200,12 @@ const ScoreView = ({
           {in3D ? (
             <Suspense fallback={<div className="flex h-44 items-center justify-center text-sm">Loading instrument…</div>}>
               <Instrument3D instrument={neck.instrument} strings={neck.strings.length} capo={neck.capo}
-                colors={STRING_COLORS} notes={chosen && !isPlaying ? [chosen] : playing}
+                colors={STRING_COLORS} notes={picked && !isPlaying ? [picked] : chosen && !isPlaying ? [chosen] : playing}
+                wireframe={wireframe} onFret={(string, fret) => {
+                  fretAudio.current ??= new AudioContext();
+                  audition(fretAudio.current, neck.tuning[string] + fret, tone);
+                  if (!isPlaying) setPicked({ string, fret });
+                }}
                 shot={followFrets ? 'follow' : full ? 'full' : 'neck'} reset={resetView} flipped={flipped} onUnavailable={fallbackToNeck} />
             </Suspense>
           ) : (

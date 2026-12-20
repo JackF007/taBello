@@ -72,6 +72,17 @@ Keys: `Space` play/pause · `←/→` select note · `↑/↓` a semitone · `Al
 - **Private**: your audio never leaves your computer. TaBello goes online only when you opt in to
   download its separation model (~110 MB, once) and to check GitHub for new versions (which you can turn off).
 
+## Guitar+ and fret practice
+
+For a six-string guitar in standard tuning without a capo, try **Guitar+ · TabCNN** on Transcribe.
+The bundled model cross-checks strings and notes offline. It takes extra CPU and can miss notes.
+When both results are combined, **Versions → Basic Pitch** recalls the original notes.
+With a confirmed video tab, Versions also keeps the audio-only reading.
+
+In the 3D view, click a fret to hear it. Pause to adjust the preview tone, or select a score note
+and use **Replace selected note** to edit it. **Wireframe** toggles the mesh.
+See the [measurements and limitations in Italian](docs/guitar-plus-it.md).
+
 ## Under the hood
 
 FFmpeg reads the recording → [Demucs](https://github.com/facebookresearch/demucs) isolates the

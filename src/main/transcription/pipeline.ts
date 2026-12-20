@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { extractEvents } from './residualNotes';
+import { prepareEvents } from './residualNotes';
 import { noteFramesToTime } from '@spotify/basic-pitch';
 import * as tf from '@tensorflow/tfjs-core';
 import { loadGraphModel } from '@tensorflow/tfjs-converter';
@@ -461,7 +461,8 @@ export function notesFromActivations(
   options: Pick<DetectNotesOptions, 'sensitivity' | 'minHz' | 'maxHz'>,
 ): NoteEvent[] {
   const { onset, frame } = THRESHOLDS[options.sensitivity ?? 'normal'];
-  const events = extractEvents(frames, onsets, onset, frame, MIN_NOTE_FRAMES, options.maxHz, options.minHz);
+  const decode = prepareEvents(frames, onsets, onset, frame, options.maxHz, options.minHz);
+  const events = decode(MIN_NOTE_FRAMES);
   const onsetStrength = (event: (typeof events)[number]) => {
     let strongest = 0;
     for (let f = Math.max(0, event.startFrame - 2); f <= event.startFrame + 2; f++) strongest = Math.max(strongest, onsets[f]?.[event.pitchMidi - 21] ?? 0);
@@ -476,7 +477,7 @@ export function notesFromActivations(
     if (deviations.length < 3) return true;
     return Math.max(...deviations) - Math.min(...deviations) <= 0.5 && Math.abs(deviations[deviations.length >> 1]) <= 0.34;
   };
-  for (const fast of extractEvents(frames, onsets, onset, frame, FAST_NOTE_FRAMES, options.maxHz, options.minHz)) {
+  for (const fast of decode(FAST_NOTE_FRAMES)) {
     if (onsetStrength(fast) < FAST_NOTE_ONSET || !steady(fast)) continue;
     if (!events.some((e) => overlaps(e, fast))) events.push(fast);
   }

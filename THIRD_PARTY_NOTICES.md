@@ -14,8 +14,10 @@ license files, and the soundfont license next to the soundfont asset.
 | [FFmpeg](https://ffmpeg.org/) (static build, via [`ffmpeg-static`](https://github.com/eugeneware/ffmpeg-static) 5.3.0) | 6.1.1 (Windows/macOS) · 7.0.2 (Linux) | GPL-3.0-or-later | The FFmpeg developers; builds by [Gyan Doshi (gyan.dev)](https://www.gyan.dev/ffmpeg/builds/) (Windows), [John Van Sickle](https://johnvansickle.com/ffmpeg/) (Linux), [evermeet.cx](https://evermeet.cx/ffmpeg/) (macOS) |
 | [Electron](https://www.electronjs.org/) (incl. Chromium and Node.js) | 44.9.3 | MIT (Chromium: BSD-3-Clause and others, see `LICENSES.chromium.html` in the app folder) | Electron contributors; GitHub Inc. |
 | [Basic Pitch](https://github.com/spotify/basic-pitch-ts) — code **and model weights** | 1.0.1 | Apache-2.0 | Spotify AB |
+| [TabCNN GuitarProFX](resources/tabcnn/ATTRIBUTION.md) — unmodified ONNX weights | 886ead7 | CC BY 4.0 | Hegel Pedroza et al., export by cstr |
+| [Three.js](https://threejs.org/) | 0.180.0 | MIT | Three.js Authors |
 | [TensorFlow.js](https://github.com/tensorflow/tfjs) — core, converter, WebAssembly backend | 4.22.0 | Apache-2.0 | Google LLC |
-| [ONNX Runtime Web](https://onnxruntime.ai/) (WebAssembly build, runs the separation model) | 1.23.2 | MIT | Microsoft Corporation |
+| [ONNX Runtime Web](https://onnxruntime.ai/) (WebAssembly build, runs Demucs and TabCNN) | 1.23.2 | MIT | Microsoft Corporation |
 | [MediaPipe Tasks Vision](https://github.com/google-ai-edge/mediapipe) (WebAssembly build, watches the fretting hand in videos) | 1.2.0 | Apache-2.0 | Google LLC |
 | MediaPipe Hand Landmarker model `hand_landmarker.task` ([model card](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20Hand%20Tracking%20(Lite_Full)%20with%20Fairness%20Oct%202021.pdf)), unchanged | float16/1 | Apache-2.0 | Google LLC |
 | [demucs-js](https://github.com/bakkot/demucs-js) — `dsp.js` (STFT), with fixes/optimizations, in `src/main/separation/demucs-js/`; separation code adapted from it | 1.0.0 | MIT | Kevin Gibbons and contributors |

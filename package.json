@@ -36,6 +36,7 @@
     "test": "vitest run",
     "benchmark": "vitest run --config vitest.benchmark.config.ts",
     "measure": "vite-node benchmark/local/measure.ts",
+    "measure:guitar": "vite-node benchmark/local/compare-guitar.ts",
     "measure:vision": "node benchmark/local/vision.mjs",
     "samples": "vite-node scripts/generate-samples.ts",
     "menu-music": "vite-node scripts/generate-menu-music.ts",

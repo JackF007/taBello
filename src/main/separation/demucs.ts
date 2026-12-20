@@ -4,8 +4,7 @@
 // Only the parts asked for are rebuilt (never the drums), each mixed down to mono. Both the
 // four-part export of demucs-js and the six-part htdemucs_6s export of unblend are read.
 import * as ort from 'onnxruntime-web';
-import { pathToFileURL } from 'node:url';
-import path from 'node:path';
+import { configureRuntime } from '../onnx';
 import { PipelineError } from '../transcription/pipeline';
 import { ispec, magnitude, spec, type ComplexTensor, type Tensor } from './demucs-js/dsp.js';
 
@@ -29,26 +28,15 @@ export interface SeparateOptions {
   signal?: AbortSignal;
 }
 
-let configured = false;
-
-function configureRuntime(wasmDir: string, threads = 0): void {
-  if (configured) return;
-  const url = (file: string) => pathToFileURL(path.join(wasmDir, file)).href;
-  ort.env.wasm.wasmPaths = { mjs: url('ort-wasm-simd-threaded.mjs'), wasm: url('ort-wasm-simd-threaded.wasm') };
-  ort.env.wasm.numThreads = threads;
-  ort.env.logLevel = 'error';
-  configured = true;
-}
-
 /** Chunk [offset, offset + length) of a planar [2, total] signal, centred in `target` samples. */
 function paddedChunk(left: Float32Array, right: Float32Array, offset: number, length: number, target: number): Tensor {
   const total = left.length;
   const start = offset - Math.floor((target - length) / 2);
   const data = new Float32Array(2 * target);
-  for (let i = Math.max(0, -start); i < target && start + i < total; i++) {
-    data[i] = left[start + i];
-    data[target + i] = right[start + i];
-  }
+  const from = Math.max(0, start);
+  const to = Math.min(total, start + target);
+  data.set(left.subarray(from, to), from - start);
+  data.set(right.subarray(from, to), target + from - start);
   return { data, shape: [1, 2, target] };
 }
 

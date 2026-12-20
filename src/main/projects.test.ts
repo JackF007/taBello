@@ -52,6 +52,8 @@ describe('projects persistence and validation', () => {
     expect(projects.isValidSettings({ ...valid, track: 'drums' })).toBe(false);
     expect(projects.isValidSettings({ ...valid, trackTab: ['../x'] })).toBe(false);
     expect(projects.isValidNotes([{ start: 0, duration: 0.5, pitch: 64, velocity: 0.8 }])).toBe(true);
+    expect(projects.isValidNotes([{ start: 0, duration: 0.5, pitch: 64, velocity: 0.8, suggestedString: 5 }])).toBe(true);
+    expect(projects.isValidNotes([{ start: 0, duration: 0.5, pitch: 64, velocity: 0.8, suggestedString: 6 }])).toBe(false);
     expect(projects.isValidNotes([{ start: -1, duration: 0.5, pitch: 64, velocity: 0.8 }])).toBe(false);
     expect(projects.isValidVision({ version: 1, frames: 10, closeUps: 4, windows: [{ time: 1.5, low: 5, high: 8 }] })).toBe(true);
     expect(projects.isValidVision({ version: 4, frames: 10, closeUps: 4, windows: [] })).toBe(true);
@@ -139,7 +141,7 @@ describe('projects persistence and validation', () => {
     expect(loaded?.notes).toEqual(tabNotes);
     expect(loaded?.baseNotes).toEqual(tabNotes);
     expect(loaded?.currentVersion).toBeNull();
-    expect(loaded?.versions).toEqual([]);
+    expect(loaded?.versions).toMatchObject([{ name: 'Audio only', noteCount: 1 }]);
     expect(loaded?.metronome).toEqual(metronome);
     expect(loaded?.settings.tuningId).toBe('standard');
     expect(loaded?.settings.capo).toBe(0);

@@ -241,3 +241,13 @@ it('lets D ring under F instead of cutting it off on the same string', () => {
   expect(attacks).toHaveLength(2);
   expect(attacks[0].string).not.toBe(attacks[1].string);
 });
+
+it('uses TabCNN positions only in standard tuning and preserves manual fingering', () => {
+  const options = { tuning: STANDARD, frets: 22, bpm: BPM, offset: 0.5, voices: false };
+  const place = (note: NoteEvent, capo = 0) =>
+    arrange([note], { ...options, capo }).bars.flat().flatMap((b) => b.notes)[0].string;
+  const note = { pitch: 64, velocity: 0.8, duration: 0.3, start: 0.5 };
+  expect(place({ ...note, suggestedString: 3 })).toBe(3);
+  expect(place({ ...note, suggestedString: 3, string: 4 })).toBe(4);
+  expect(place({ ...note, suggestedString: 3 }, 1)).toBe(place(note, 1));
+});

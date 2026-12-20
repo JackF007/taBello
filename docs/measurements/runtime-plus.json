@@ -1,0 +1,213 @@
+{
+  "clip": "Romance, 45s",
+  "alternatingTrials": {
+    "units": "wall ms, CPU microseconds, peak RSS KiB",
+    "ad4da3f": [
+      {
+        "isolate": "off",
+        "decode": 110.35,
+        "musical": true,
+        "checkMono": 89.41,
+        "pitch": 4730.53,
+        "notes": 165,
+        "pass": true,
+        "post": 270.64,
+        "arrange": 30.12,
+        "cpu": {
+          "user": 5396193,
+          "system": 331609
+        },
+        "rss": 481480
+      },
+      {
+        "isolate": "off",
+        "decode": 80.63,
+        "musical": true,
+        "checkMono": 118.31,
+        "pitch": 4794.61,
+        "notes": 165,
+        "pass": true,
+        "post": 327.26,
+        "arrange": 40.21,
+        "cpu": {
+          "user": 5712891,
+          "system": 225171
+        },
+        "rss": 483332
+      },
+      {
+        "isolate": "off",
+        "decode": 64.21,
+        "musical": true,
+        "checkMono": 105.62,
+        "pitch": 4763.05,
+        "notes": 165,
+        "pass": true,
+        "post": 286.13,
+        "arrange": 27.43,
+        "cpu": {
+          "user": 5571514,
+          "system": 240371
+        },
+        "rss": 477736
+      }
+    ],
+    "optimized": [
+      {
+        "isolate": "off",
+        "decode": 52.3,
+        "musical": true,
+        "checkMono": 96.03,
+        "pitch": 4759.25,
+        "notes": 165,
+        "pass": true,
+        "post": 175.18,
+        "arrange": 28.33,
+        "cpu": {
+          "user": 5524660,
+          "system": 117567
+        },
+        "rss": 473860
+      },
+      {
+        "isolate": "off",
+        "decode": 57.89,
+        "musical": true,
+        "checkMono": 91.23,
+        "pitch": 4733.58,
+        "notes": 165,
+        "pass": true,
+        "post": 153.47,
+        "arrange": 35,
+        "cpu": {
+          "user": 5366960,
+          "system": 193987
+        },
+        "rss": 505864
+      },
+      {
+        "isolate": "off",
+        "decode": 74.65,
+        "musical": true,
+        "checkMono": 100.76,
+        "pitch": 4924.62,
+        "notes": 165,
+        "pass": true,
+        "post": 168.41,
+        "arrange": 32.85,
+        "cpu": {
+          "user": 5684616,
+          "system": 151074
+        },
+        "rss": 477624
+      }
+    ]
+  },
+  "measure": {
+    "base": {
+      "input": "long.wav",
+      "instrument": "guitar",
+      "isolated": false,
+      "seconds": 45,
+      "minPitch": 79,
+      "ranges": [
+        {
+          "range": [
+            0,
+            45
+          ],
+          "written": {
+            "notes": 165,
+            "high": 0
+          },
+          "detected": {
+            "notes": 165,
+            "high": 0
+          },
+          "bowed": {
+            "notes": 0,
+            "high": 0
+          }
+        }
+      ],
+      "passesMusicCheck": true,
+      "droppedNotes": 0,
+      "timingsMs": {
+        "decode": 68.56,
+        "checkMono": 92.17,
+        "basicPitch": 5145.49,
+        "post": 150.3,
+        "arrange": 26.34
+      },
+      "cpuMs": 5989,
+      "peakRssMiB": 473,
+      "elapsedSeconds": 5.483
+    },
+    "hybrid": {
+      "input": "long.wav",
+      "instrument": "guitar",
+      "tabCNN": true,
+      "suggestedStrings": 162,
+      "isolated": false,
+      "seconds": 45,
+      "minPitch": 79,
+      "ranges": [
+        {
+          "range": [
+            0,
+            45
+          ],
+          "written": {
+            "notes": 169,
+            "high": 0
+          },
+          "detected": {
+            "notes": 169,
+            "high": 0
+          },
+          "bowed": {
+            "notes": 0,
+            "high": 0
+          }
+        }
+      ],
+      "passesMusicCheck": true,
+      "droppedNotes": 0,
+      "timingsMs": {
+        "decode": 73.82,
+        "checkMono": 99.47,
+        "basicPitch": 4963.34,
+        "pitchDecode": 81.27,
+        "tabCNN": 5158.91,
+        "combine": 71,
+        "post": 71.24,
+        "arrange": 33.92
+      },
+      "cpuMs": 15864,
+      "peakRssMiB": 719,
+      "elapsedSeconds": 10.553
+    }
+  },
+  "discardedDemucsChange": {
+    "before": {
+      "variant": "before",
+      "ms": 21874.966207,
+      "calls": 2,
+      "length": 308700,
+      "bass": 0.9914075203915023,
+      "guitar": 0.07312758268021201,
+      "tailBass": 0.9914648439906636,
+      "tailGuitar": 0.05810620430169326
+    },
+    "withLastOverlapRemoved": {
+      "variant": "after",
+      "ms": 11694.093498,
+      "calls": 1,
+      "length": 308700,
+      "bass": 0.9913830619543539,
+      "guitar": 0.07326448005350616,
+      "tailBass": 0.9912945235084835,
+      "tailGuitar": 0.05908368255360635
+    }
+  }
+}

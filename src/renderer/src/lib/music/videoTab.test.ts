@@ -292,3 +292,19 @@ describe('evaluateVideoTab', () => {
     expect(evalResult.audioMatchRatio).toBeLessThan(0.25);
   });
 });
+
+it('stops projected notes and clicks at a real media cut in the last measure', () => {
+  const end = 5.35;
+  const reading = notesFromVideoTab(tab, [], STANDARD, 4, end)!;
+  expect(reading.end).toBe(end);
+  expect(reading.notes.length).toBeGreaterThan(0);
+  expect(reading.notes.every((n) => n.duration > 0 && n.start + n.duration <= end + 1e-6)).toBe(true);
+  expect(reading.clicks.clicks.every((t) => t < end)).toBe(true);
+});
+
+it('aligns a chord displaced by a printed time signature when the attack confirms beat one', () => {
+  const opening = { ...tab.bars[0].columns[0], at: 0.33 };
+  const bars = Array.from({ length: 5 }, (_, i) => ({ start: i * 4, end: i * 4 + 4, columns: [opening] }));
+  const r = notesFromVideoTab({ ...tab, bars }, bars.map((b) => heardNote(b.start, 58)), STANDARD)!;
+  expect(r.notes.filter((n) => n.pitch === 58).map((n) => n.start)).toEqual([0, 4, 8, 12, 16]);
+});

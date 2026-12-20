@@ -45,6 +45,7 @@ const PACKAGES = [
 ];
 
 const EXTRA_FILES = [
+  { name: 'TabCNN GuitarProFX (ONNX)', license: 'CC BY 4.0', path: 'resources/tabcnn/ATTRIBUTION.md' },
   { name: 'demucs-js (vendored STFT)', license: 'MIT', path: 'src/main/separation/demucs-js/LICENSE.md' },
   { name: 'GeneralUser GS SoundFont (reduced)', license: 'GeneralUser GS License v2.0', path: 'src/renderer/public/soundfont/LICENSE.txt' },
   { name: 'Bravura Music Font', license: 'SIL OFL 1.1', path: 'node_modules/@coderline/alphatab/dist/font/Bravura-OFL.txt' },

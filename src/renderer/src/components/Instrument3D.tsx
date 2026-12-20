@@ -16,6 +16,8 @@ interface Props {
   shot: Shot;
   reset: number;
   flipped: boolean;
+  wireframe: boolean;
+  onFret: (string: number, fret: number) => void;
   onUnavailable: () => void;
 }
 
@@ -74,6 +76,7 @@ function createView(canvas: HTMLCanvasElement, instrument: InstrumentId, strings
   let lastNotes = '';
   let shot: Shot = 'neck';
   let sign = 1;
+  let wireframe = false;
   let reset = -1;
   let start = 0;
   let end = frets;
@@ -132,11 +135,36 @@ function createView(canvas: HTMLCanvasElement, instrument: InstrumentId, strings
   controls.addEventListener('start', () => { tween = false; });
   resize();
   return {
+    pick(clientX: number, clientY: number) {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height || camera.position.z <= 0.35) return null;
+      const pointer = new T.Vector2(
+        2 * (clientX - rect.left) / rect.width - 1,
+        1 - 2 * (clientY - rect.top) / rect.height,
+      );
+      const ray = new T.Raycaster();
+      ray.setFromCamera(pointer, camera);
+      const hit = ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 0, 1), -0.35), new T.Vector3());
+      if (!hit) return null;
+      const { x, y } = model.worldToLocal(hit);
+      if (x < wire(capo) - 1.2 || x > wire(frets) || Math.abs(y) > width / 2) return null;
+      let fret = capo;
+      while (fret < frets && x > wire(fret)) fret++;
+      let string = 0;
+      for (let i = 1; i < strings; i++) if (Math.abs(lane(i) - y) < Math.abs(lane(string) - y)) string = i;
+      return { string, fret };
+    },
     update(options: Props) {
       const state = options.notes.map((n) => `${n.string}/${n.fret}/${!!n.ringing}`).join(',');
       const flipped = sign !== (options.flipped ? -1 : 1);
-      if (!flipped && shot === options.shot && reset === options.reset && state === lastNotes) return;
+      if (wireframe === options.wireframe && !flipped && shot === options.shot && reset === options.reset && state === lastNotes) return;
       lastNotes = state;
+      if (wireframe !== options.wireframe) {
+        wireframe = options.wireframe;
+        model.traverse((node) => {
+          if (node instanceof T.Mesh) node.material.wireframe = wireframe;
+        });
+      }
       if (flipped) {
         sign *= -1;
         model.rotation.z = sign === 1 ? 0 : Math.PI;
@@ -200,6 +228,7 @@ function createView(canvas: HTMLCanvasElement, instrument: InstrumentId, strings
 }
 
 export default function Instrument3D(props: Props) {
+  const press = useRef<{ id: number; x: number; y: number } | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<ReturnType<typeof createView> | null>(null);
   const { instrument, strings, capo, onUnavailable } = props;
@@ -225,7 +254,22 @@ export default function Instrument3D(props: Props) {
   useEffect(() => { view.current?.update(props); }, [props]);
   return (
     <canvas ref={canvas} data-testid="instrument-3d" aria-label={`Interactive 3D ${instrument}, ${strings} strings`}
-      title="Drag to rotate · Scroll to zoom · Right-drag to pan"
+      title="Click a fret to play · Drag to rotate · Scroll to zoom · Right-drag to pan"
+      onPointerDownCapture={(e) => {
+        press.current = e.button === 0 && e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+      }}
+      onPointerMoveCapture={(e) => {
+        const p = press.current;
+        if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 4) press.current = null;
+      }}
+      onPointerCancelCapture={() => { press.current = null; }}
+      onPointerUpCapture={(e) => {
+        const p = press.current;
+        press.current = null;
+        if (!p || e.pointerId !== p.id || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 4) return;
+        const hit = view.current?.pick(e.clientX, e.clientY);
+        if (hit) props.onFret(hit.string, hit.fret);
+      }}
       className={`block w-full cursor-grab active:cursor-grabbing ${props.shot === 'neck' ? 'h-[clamp(170px,24vh,280px)]' : 'h-[clamp(210px,31vh,340px)]'}`}
       style={{ background: 'radial-gradient(ellipse at 55% 52%, #25223c, #0d0c1b 74%)' }} />
   );

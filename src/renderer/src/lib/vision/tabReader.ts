@@ -270,12 +270,26 @@ function blobsOn(ink: Float32Array, width: number, height: number, staff: TabSta
       }
     }
   }
-  // The digits of a time signature: two lines tall and as wide as a line is high (numbers on
-  // neighbouring strings joined by their stem are as tall, but narrow).
-  for (const big of components(mask, w, y1 - y0 + 1)) {
+  // Read tall symbols before slicing at the string boundaries. At 360p a
+  // one-pixel compression halo can join a chord into a fake time signature.
+  // Inspect the dark core, keeping the soft strokes for digit recognition.
+  const compact = s <= 11;
+  const core = compact ? mask.map((v, i) => v && ink[(y0 + Math.floor(i / w)) * width + x0 + i % w] >= 82 ? 1 : 0) : mask;
+  for (const big of components(core, w, y1 - y0 + 1)) {
     const [left, top, right, bottom] = big.box;
-    const height = bottom - top + 1;
-    if (height > 1.5 * s && height < 3 * s && right - left + 1 > 0.9 * s) for (const p of big.pixels) mask[p] = 0;
+    const h = bottom - top + 1;
+    const span = right - left + 1;
+    const centre = (top + bottom) / 2 + y0;
+    const middle = Math.abs(centre - (staff.lines[0] + staff.lines.at(-1)!) / 2) < 0.9 * s;
+    const signature = h > 1.5 * s && h < 3.2 * s && span > (compact ? 0.75 : 0.9) * s;
+    const rest = compact && middle && h >= s && h < 2.4 * s && span >= 0.45 * s && span < s &&
+      big.pixels.some((p) => ink[(y0 + Math.floor(p / w)) * width + x0 + p % w] > 196);
+    if (!signature && !rest) continue;
+    if (!compact) {
+      for (const p of big.pixels) mask[p] = 0;
+    } else {
+      for (let y = top; y <= bottom; y++) mask.fill(0, y * w + Math.max(0, left - 1), y * w + Math.min(w, right + 2));
+    }
   }
   // Halfway between two lines there is nothing of a number: cut there, so numbers on neighbouring
   // strings, and stems running through them, come apart.

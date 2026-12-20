@@ -62,6 +62,7 @@ const HOME_TOUR: TourStep[] = [
 const TranscribePage = () => {
   const [instrument, setInstrument] = useState<InstrumentId>('guitar');
   const [sensitivity, setSensitivity] = useState<Sensitivity>('normal');
+  const [tabCNN, setTabCNN] = useState(false);
   const [isolate, setIsolate] = useState(false);
   const [source, setSource] = useState<{ name: string; isolate: boolean; video: boolean } | null>(null);
   const [progress, setProgress] = useState<TranscriptionProgress | null>(null);
@@ -249,7 +250,7 @@ const TranscribePage = () => {
             const loaded = await requireApi().getProject(createdProjectId);
             if (!loaded.ok) throw new Error(loaded.error.message);
             const heard = loaded.value.notes;
-            const evaluation = evaluateVideoTab(vision.tab, heard, inst.tunings);
+            const evaluation = evaluateVideoTab(vision.tab, heard, inst.tunings, 4, loaded.value.durationSeconds);
             if (evaluation?.preferVideoTab) {
               const bpm = Math.round((4 * 60) / evaluation.reading.barSeconds);
               const matchPct = Math.round(evaluation.audioMatchRatio * 100);
@@ -332,7 +333,7 @@ const TranscribePage = () => {
       selected.name,
       useIsolation,
       instrument,
-      () => requireApi().transcribe(selected, { instrument, sensitivity, isolate: useIsolation }),
+      () => requireApi().transcribe(selected, { instrument, sensitivity, tabCNN: instrument === 'guitar' && tabCNN, isolate: useIsolation }),
       selected,
     );
 
@@ -342,7 +343,7 @@ const TranscribePage = () => {
     const withIsolation = sample.band ? !!model?.installed : useIsolation;
     const part = sample.band ? instrument : sample.instrument;
     void run(sample.title, withIsolation, part, () =>
-      requireApi().transcribeSample(sample.id, { instrument: part, sensitivity, isolate: withIsolation }),
+      requireApi().transcribeSample(sample.id, { instrument: part, sensitivity, tabCNN: instrument === 'guitar' && part === 'guitar' && tabCNN, isolate: withIsolation }),
     );
   };
 
@@ -433,6 +434,15 @@ const TranscribePage = () => {
           </div>
           <p className="text-xs text-muted-foreground">{SENSITIVITY_HINTS[sensitivity]}</p>
         </div>
+
+        {instrument === 'guitar' && (
+          <label className="flex items-start gap-3 text-sm cursor-pointer">
+            <input type="checkbox" className="mt-1 accent-fire" checked={tabCNN} disabled={busy} onChange={(e) => setTabCNN(e.target.checked)} />
+            <span>Guitar+ · TabCNN
+              <span className="block text-xs text-muted-foreground">Cross-check notes and strings locally. Standard EADGBE, no capo. Takes longer and can miss quiet notes.</span>
+            </span>
+          </label>
+        )}
 
         <div data-tour="isolate">
           <IsolateControl

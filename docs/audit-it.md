@@ -1,5 +1,7 @@
 # TaBello · Audit tecnico e guida alle novità
 
+La [seconda fase](guitar-plus-it.md) documenta Guitar+, i controlli 3D e la lettura delle tab a 360p.
+
 Revisione di partenza [798a2d7](https://github.com/JackF007/taBello/tree/798a2d77d09541d79ca48f89230a552290d2a222). Risultati per brano, conteggi, memoria e tempi delle singole prove sono nei file [prima](measurements/before.json) e [dopo](measurements/after.json).
 
 ## Come provare le funzioni
@@ -10,7 +12,7 @@ Revisione di partenza [798a2d7](https://github.com/JackF007/taBello/tree/798a2d7
 4. Premi il numero della battuta per ripeterla, oppure spostati sulla barra di avanzamento e imposta **A**, poi **B**. La frase minima è una semicroma. Confronta **Original**, **Transcription** e, quando disponibile, **Track**. Il cambio di sorgente conserva posizione musicale e intervallo a spartito invariato.
 5. Con il loop attivo premi **Build speed** e **Play**. La prima ripetizione parte al 60% se stavi suonando a velocità normale o superiore. Se avevi già rallentato conserva la tua velocità. Ogni giro aggiunge 5 punti fino al 100%. **Clear loop** interrompe la progressione. Il metronomo e il conteggio iniziale sono disponibili nella sintesi.
 
-Il video allegato, in particolare la dimostrazione attorno a 6 min 34 s, ha guidato le tre inquadrature, i segnaposto sincronizzati e il confronto tra suoni. Lo strumento è generato localmente con Three.js e le misure dei tasti seguono il temperamento equabile. Ci sono modelli per chitarra, basso a quattro o cinque corde e ukulele. Il 3D rappresenta le note dello spartito, senza stimare quale dito della mano usare. Il modulo si carica su richiesta, aggiorna la scena quando serve e torna alla vista 2D se manca WebGL 2. Nessun asset del video è distribuito.
+Il video allegato, in particolare la dimostrazione attorno a 6 min 34 s, ha guidato le tre inquadrature, i segnaposto sincronizzati e il confronto tra suoni. Lo strumento è generato localmente con Three.js e le misure dei tasti seguono il temperamento equabile. Ci sono modelli per chitarra, basso a quattro o cinque corde e ukulele. Il 3D rappresenta le note dello spartito, senza stimare quale dito della mano usare. Il modulo si carica su richiesta, aggiorna la scena quando serve e torna alla vista 2D se manca WebGL 2. L'app non usa asset del video.
 
 ## Accuratezza musicale
 

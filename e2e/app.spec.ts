@@ -182,6 +182,13 @@ test('transcribes a video into a playable, exportable score', async () => {
   await page.getByRole('button', { name: '3D instrument' }).click();
   const model = page.getByTestId('instrument-3d');
   await expect(model).toBeVisible();
+  const wireframe = page.getByRole('button', { name: 'Wireframe' });
+  await wireframe.click();
+  await expect(wireframe).toHaveAttribute('aria-pressed', 'true');
+  await model.click();
+  await expect(page.getByRole('slider', { name: 'Preview tone' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close fret preview' }).click();
+  await wireframe.click();
   await page.getByRole('button', { name: 'Flip instrument' }).click();
   for (const shot of ['Full', 'Neck', 'Follow']) {
     await page.getByRole('radio', { name: shot + ' view' }).click();
@@ -471,6 +478,26 @@ test('says when other instruments play along, and offers to isolate the guitar',
   await expect(dialog.getByRole('alert')).toContainText('not on this computer yet');
   await dialog.getByRole('button', { name: 'Not now' }).click();
   await expect(dialog).toHaveCount(0);
+});
+
+test('cross-checks a guitar sample offline with the bundled TabCNN weights', async () => {
+  await page.getByRole('link', { name: 'Transcribe', exact: true }).click();
+  const guitarPlus = page.getByRole('checkbox', { name: /Guitar\+/ });
+  await expect(guitarPlus).not.toBeChecked();
+  await guitarPlus.check();
+  await page.getByRole('button', { name: 'Try Greensleeves' }).click();
+  await page.waitForURL(/#\/project\//, { timeout: 60_000 });
+  const folder = path.join(dir, 'user-data', 'projects', page.url().split('/').at(-1)!);
+  const notes = JSON.parse(readFileSync(path.join(folder, 'notes.json'), 'utf8'));
+  expect(notes.some((note: { suggestedString?: number }) => note.suggestedString !== undefined)).toBe(true);
+  expect(JSON.parse(readFileSync(path.join(folder, 'meta.json'), 'utf8')).settings).toMatchObject({ tuningId: 'standard', capo: 0 });
+  for (const version of ['Basic Pitch', 'Detected']) {
+    await page.getByRole('button', { name: 'Versions' }).click();
+    await page.getByRole('menuitem', { name: new RegExp(version) }).click();
+    await expect(page.getByTestId('version-name')).toHaveText(version);
+    const saved = JSON.parse(readFileSync(path.join(folder, 'notes.json'), 'utf8'));
+    expect(saved.some((n: { suggestedString?: number }) => n.suggestedString !== undefined)).toBe(version === 'Detected');
+  }
 });
 
 test('transcribes a bundled sample', async () => {

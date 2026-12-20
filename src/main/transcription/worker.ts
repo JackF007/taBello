@@ -5,12 +5,13 @@ import path from 'node:path';
 import { MAX_SEPARATION_SECONDS, type ClickTrack } from '../../shared/ipc';
 import { INSTRUMENTS } from '../../shared/instruments';
 import { createHalfRateSink, DEMUCS_SAMPLE_RATE, separateParts, type DemucsSource } from '../separation/demucs';
+import { detectGuitarNotes } from './tabcnn';
 import { splitBowed } from './bowed';
 import { createStemWriter, type StemWriter } from './stems';
 import type { MainToWorkerMessage, WorkerMessage, WorkerRequest } from './messages';
 import { assessNotes } from '../../shared/music-signal';
 import { checkAudioSignal, hasMusicalNotes, type AudioCheck } from './musicCheck';
-import { decodeAudio, decodeStereoPlanar, detectNotes, PipelineError, SAMPLE_RATE } from './pipeline';
+import { decodeAudio, decodeStereoPlanar, detectNotes, type DetectNotesOptions, PipelineError, SAMPLE_RATE } from './pipeline';
 
 const post = (message: WorkerMessage) => process.parentPort.postMessage(message);
 
@@ -92,14 +93,22 @@ process.parentPort.on('message', async ({ data: message }: { data: MainToWorkerM
     const { minHz, maxHz } = data.range ?? INSTRUMENTS[data.instrument];
     progress('transcribing')(0);
     let metronome: ClickTrack | undefined;
-    const notes = await detectNotes(audio, {
+    const options: DetectNotesOptions = {
       assets: { wasmDir: path.join(ASSETS_DIR, 'wasm'), modelDir: path.join(ASSETS_DIR, 'model') },
       minHz,
       maxHz,
       sensitivity: data.sensitivity,
       onProgress: progress('transcribing'),
       onMetronome: (found) => (metronome = found),
-    });
+    };
+    const { notes, basicNotes } = data.tabCNN && data.instrument === 'guitar' && !data.range
+      ? await detectGuitarNotes(audio, options, {
+          modelPath: path.join(ASSETS_DIR, 'tabcnn', 'tabcnn-gpfx.onnx'),
+          wasmDir: ORT_DIR,
+          threads: Math.min(2, availableParallelism()),
+          signal: controller.signal,
+        })
+      : { notes: await detectNotes(audio, options), basicNotes: undefined };
 
     const durationSeconds = audio.length / SAMPLE_RATE;
     // Nothing musical in the file (speech, noise, silence, or something that is not a recording at
@@ -112,6 +121,8 @@ process.parentPort.on('message', async ({ data: message }: { data: MainToWorkerM
     post({
       type: 'result',
       notes: plucked,
+      // Let the player compare or restore the original result without running either net again.
+      ...(basicNotes ? { basicNotes: data.splitBowed ? splitBowed(audio, SAMPLE_RATE, basicNotes).plucked : basicNotes } : {}),
       durationSeconds,
       ...(metronome ? { metronome } : {}),
       ...(stems ? { stems } : {}),

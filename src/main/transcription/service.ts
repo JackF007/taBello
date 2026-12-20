@@ -13,6 +13,7 @@ const WORKER_PATH = path.join(import.meta.dirname, 'transcriptionWorker.js');
 
 export interface TranscriptionOutput {
   notes: NoteEvent[];
+  basicNotes?: NoteEvent[];
   durationSeconds: number;
   metronome?: ClickTrack;
   /** Parts saved in the separation's stems folder. */
@@ -25,6 +26,7 @@ export interface TranscriptionOutput {
 export interface DetectionOptions {
   range?: { minHz: number; maxHz: number };
   splitBowed?: boolean;
+  tabCNN?: boolean;
 }
 
 interface ActiveJob {
@@ -112,6 +114,7 @@ export function transcribe(
           ok: true,
           value: {
             notes: message.notes,
+            ...(message.basicNotes ? { basicNotes: message.basicNotes } : {}),
             durationSeconds: message.durationSeconds,
             ...(message.metronome ? { metronome: message.metronome } : {}),
             ...(message.stems ? { stems: message.stems as SeparationPart[] } : {}),

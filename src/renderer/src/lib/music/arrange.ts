@@ -980,6 +980,20 @@ export function arrange(notes: NoteEvent[], options: ArrangeOptions): Arrangemen
     preference.set(preferred, (preference.get(c) ?? 0) + amount);
     return preferred;
   };
+  // Acoustic evidence is a preference. Edited notes and hand guidance take priority.
+  if (!capo && tuning.length === 6 && tuning.every((pitch, i) => pitch === [40, 45, 50, 55, 59, 64][i]) &&
+    notes.some((n) => n.suggestedString !== undefined)) {
+    playable.forEach((entry, i) => {
+      if (entryHand[i]) return;
+      entry.candidates = entry.candidates.map((c) => {
+        const matches = c.notes.filter((n) => {
+          const source = notes[n.sources[0]];
+          return source.string === undefined && source.pitch === n.pitch && source.suggestedString === n.string;
+        });
+        return matches.length ? prefer(c, 12 * matches.length) : c;
+      });
+    });
+  }
   // Chords in a chart shape: that shape (frets are relative to the capo, as the shapes are).
   for (const entry of playable) {
     if (entry.chord.pitches.length < 3) continue;

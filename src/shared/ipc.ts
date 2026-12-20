@@ -119,6 +119,8 @@ export interface NoteEvent {
   velocity: number;
   /** String chosen by the user while editing (index in the tuning's physical order); a hint for fingering. */
   string?: number;
+  /** Soft TabCNN evidence for six-string standard tuning without a capo. */
+  suggestedString?: number;
   // How the note was played, from the pitch contours and the audio (absent in older projects).
   /** Onset strength, 0..1: low for notes that were not picked (hammer-ons, pull-offs, slides). */
   attack?: number;
@@ -160,6 +162,7 @@ export const SENSITIVITIES: Sensitivity[] = ['low', 'normal', 'high'];
 export interface TranscriptionRequest {
   instrument: InstrumentId;
   sensitivity: Sensitivity;
+  tabCNN?: boolean;
   /** Isolate the instrument from the mix first (needs the separation model). */
   isolate?: boolean;
 }

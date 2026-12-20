@@ -169,7 +169,10 @@ function everyStep(
       lastProcessed = time;
       looking = true;
       look(time).then(() => {
-        next = time + getStep();
+        // Chromium can present a frame late at high playback rates. Keep the
+        // sampling grid instead of accumulating that delay across short bars.
+        const step = getStep();
+        next = Math.max(next + step, time + step * 0.65);
         looking = false;
         if (done) return;
         if (next >= video.duration - 0.05) {
