@@ -9,18 +9,49 @@ import type { NeckRequest, NeckResponse } from './neck.worker';
 import type { TabRequest, TabResponse } from './tab.worker';
 import { followTab, type TabSample } from './tabTimeline';
 
-/** Seconds between the frames looked at. */
+/** Seconds between frames while reading an on-screen tab (or probing for one). */
 const STEP = 0.5;
+/** Seconds between frames on pure hand-only videos once no on-screen tab is found. */
+const HAND_ONLY_STEP = 0.75;
 /** A close-up is trusted when the neck is also seen in another frame this close. */
-const SHOT_SECONDS = 1.2;
-/** Width the frames are analysed at. */
-const WIDTH = 640;
+const SHOT_SECONDS = 1.6;
+/** Width the frames are analysed at for neck/hand detection (44% fewer pixels than 640p, same fret accuracy). */
+const WIDTH = 480;
 /** Widest frame read for a tab: 720p resolves every digit cleanly while keeping scanning fast on 1080p/4K videos. */
 const TAB_WIDTH = 1280;
-/** After this many consecutive frames without a tab from the start, probe every 4th frame instead of every frame (still catches tabs after long spoken intros). */
-const TAB_GIVE_UP = 60;
+/** After this many consecutive frames without a tab from the start (8s), probe every 8th frame instead of every frame. */
+const TAB_GIVE_UP = 16;
+/** Stationary camera threshold (mean absolute pixel diff on a 32×18 luma thumbnail, 0..255). */
+const STATIONARY_MAD = 10;
+/** Re-verify a cached stationary neck every N frames. */
+const NECK_REVERIFY_EVERY = 3;
+/** Keep a verified stationary neck alive this long if the guitarist's fingers momentarily occlude the strings. */
+const NECK_HOLD_SECONDS = 4.0;
 /** MediaPipe's fingertips: index, middle, ring, little finger. */
 const TIPS = [8, 12, 16, 20];
+
+const THUMB_W = 32;
+const THUMB_H = 18;
+
+/** Tiny 32×18 luma thumbnail for O(1) stationary-shot / camera-cut detection (<0.05 ms). */
+function frameThumb(rgba: Uint8ClampedArray, width: number, height: number): Uint8Array {
+  const out = new Uint8Array(THUMB_W * THUMB_H);
+  for (let ty = 0; ty < THUMB_H; ty++) {
+    const y = Math.min(height - 1, Math.floor(((ty + 0.5) * height) / THUMB_H));
+    for (let tx = 0; tx < THUMB_W; tx++) {
+      const x = Math.min(width - 1, Math.floor(((tx + 0.5) * width) / THUMB_W));
+      const idx = (y * width + x) * 4;
+      out[ty * THUMB_W + tx] = (0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2]) | 0;
+    }
+  }
+  return out;
+}
+
+function thumbMad(a: Uint8Array, b: Uint8Array): number {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
 
 let landmarker: Promise<HandLandmarker> | null = null;
 
@@ -78,7 +109,12 @@ const FRAME_STALL_MS = 1400;
  * falls back to direct `currentTime` seeking whenever the window is hidden, minimized or occluded
  * so tab reading and hand tracking keep running in the background without pausing.
  */
-function everyStep(video: HTMLVideoElement, look: (time: number) => Promise<void>, signal?: AbortSignal): Promise<void> {
+function everyStep(
+  video: HTMLVideoElement,
+  look: (time: number) => Promise<void>,
+  getStep: () => number,
+  signal?: AbortSignal,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new DOMException('Stopped', 'AbortError'));
@@ -132,8 +168,8 @@ function everyStep(video: HTMLVideoElement, look: (time: number) => Promise<void
       }
       lastProcessed = time;
       looking = true;
-      next = time + STEP;
       look(time).then(() => {
+        next = time + getStep();
         looking = false;
         if (done) return;
         if (next >= video.duration - 0.05) {
@@ -336,11 +372,11 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
       for (const resolve of necks.values()) resolve(null);
       necks.clear();
     };
-    const findNeck = (id: number, rgba: Uint8ClampedArray, neckHeight: number) =>
+    const findNeck = (id: number, rgba: Uint8ClampedArray, neckHeight: number, hintAngle?: number) =>
       new Promise<Neck | null>((resolve) => {
         if (workerFailed || !worker) return resolve(null);
         necks.set(id, resolve);
-        const request: NeckRequest = { id, width, height: neckHeight, stringCount, rgba };
+        const request: NeckRequest = { id, width, height: neckHeight, stringCount, rgba, ...(hintAngle !== undefined ? { hintAngle } : {}) };
         worker.postMessage(request, [rgba.buffer]);
       });
 
@@ -379,67 +415,113 @@ export async function watchHand(url: string, { onProgress, onInsight, signal, st
     let lastTabCrop: { top: number; height: number } | null = null;
     let neckAnnounced = false;
     let tabFrames = 0;
+    let cachedNeck: Neck | null = null;
+    let cachedThumb: Uint8Array | null = null;
+    let cachedNeckTime = -Infinity;
+    let cachedCropKey = '';
+    let framesSinceNeckVerify = 0;
+    const getStep = () => (tabSeen || withoutTab < TAB_GIVE_UP ? STEP : HAND_ONLY_STEP);
     try {
-      await everyStep(video, async (time) => {
-        try {
-          context.drawImage(video, 0, 0, width, height);
-          frames++;
-          // Read every frame while a tab is active or during the first 30s; afterwards keep probing
-          // every 4th frame (2s) so videos with long spoken intros still find their tab.
-          if (tabSeen || withoutTab < TAB_GIVE_UP || frames % 4 === 0) {
-            const frame = await readTab(frames);
-            tabSamples.push({ time: Number(time.toFixed(2)), frame });
-            if (frame) {
-              if (!tabSeen) onInsight?.({ kind: 'tab-detected' });
-              tabSeen = true;
-              tabFrames++;
-              // Crop out the tab strip when searching for the guitar neck so the tab's crisp
-              // horizontal lines do not hide the strings of the real instrument.
-              const scaleY = height / tabHeight;
-              const staffTop = Math.floor((frame.staff.lines[0] - frame.staff.spacing * 3.5) * scaleY);
-              const staffBottom = Math.ceil((frame.staff.lines[frame.staff.lines.length - 1] + frame.staff.spacing * 2.5) * scaleY);
-              if (staffTop > height * 0.4) lastTabCrop = { top: 0, height: Math.max(40, staffTop) };
-              else if (height - staffBottom > height * 0.4) lastTabCrop = { top: staffBottom, height: Math.max(40, height - staffBottom) };
-            } else {
-              withoutTab++;
-            }
-          }
-          if (hands) {
+      await everyStep(
+        video,
+        async (time) => {
+          try {
+            context.drawImage(video, 0, 0, width, height);
+            frames++;
+
+            // Decide whether to probe for an on-screen tab and whether to run neck detection or
+            // reuse the stabilized stationary-camera neck. Both Web Workers run in parallel when needed.
+            const wantTab = tabSeen || withoutTab < TAB_GIVE_UP || frames % 8 === 0;
+            const tabPromise = wantTab ? readTab(frames) : Promise.resolve(null);
+
             const cropTop = lastTabCrop?.top ?? 0;
             const cropHeight = lastTabCrop?.height ?? height;
-            const pixels = context.getImageData(0, cropTop, width, cropHeight);
-            // Hands are looked for only in shots where the neck is clearly visible, the slower step.
-            const neck = await findNeck(frames, pixels.data, cropHeight);
-            if (neck) {
-              closeUps++;
-              closeUpTimes.push(Number(time.toFixed(2)));
-              const detected = fingertipFrets(neck, hands.detect(canvas), width, height, cropTop, cropHeight, maxFret);
-              // Two fingertips on the frets at least: one alone may be the thumb or a stray point.
-              if (detected.frets.length >= 2) {
-                if (!neckAnnounced) {
-                  neckAnnounced = true;
-                  onInsight?.({ kind: 'neck-detected' });
-                }
-                observations.push({ time: Number(time.toFixed(2)), handedness: detected.handedness, frets: detected.frets });
+            const cropKey = `${cropTop}:${cropHeight}`;
+            let neckPromise: Promise<Neck | null> | null = null;
+            let currentThumb: Uint8Array | null = null;
+            let stationary = false;
+            if (hands) {
+              const pixels = context.getImageData(0, cropTop, width, cropHeight);
+              currentThumb = frameThumb(pixels.data, width, cropHeight);
+              stationary = cachedNeck !== null && cachedThumb !== null && cachedCropKey === cropKey && thumbMad(currentThumb, cachedThumb) < STATIONARY_MAD;
+              if (stationary && framesSinceNeckVerify < NECK_REVERIFY_EVERY - 1) {
+                framesSinceNeckVerify++;
+                neckPromise = Promise.resolve(cachedNeck);
+              } else {
+                framesSinceNeckVerify = 0;
+                neckPromise = findNeck(frames, pixels.data, cropHeight, stationary ? cachedNeck!.angle : undefined);
               }
             }
+
+            const [tabFrame, detectedNeck] = await Promise.all([tabPromise, neckPromise ?? Promise.resolve(null)]);
+
+            if (wantTab) {
+              tabSamples.push({ time: Number(time.toFixed(2)), frame: tabFrame });
+              if (tabFrame) {
+                if (!tabSeen) onInsight?.({ kind: 'tab-detected' });
+                tabSeen = true;
+                tabFrames++;
+                // Crop out the tab strip when searching for the guitar neck so the tab's crisp
+                // horizontal lines do not hide the strings of the real instrument.
+                const scaleY = height / tabHeight;
+                const staffTop = Math.floor((tabFrame.staff.lines[0] - tabFrame.staff.spacing * 3.5) * scaleY);
+                const staffBottom = Math.ceil((tabFrame.staff.lines[tabFrame.staff.lines.length - 1] + tabFrame.staff.spacing * 2.5) * scaleY);
+                if (staffTop > height * 0.4) lastTabCrop = { top: 0, height: Math.max(40, staffTop) };
+                else if (height - staffBottom > height * 0.4) lastTabCrop = { top: staffBottom, height: Math.max(40, height - staffBottom) };
+              } else {
+                withoutTab++;
+              }
+            }
+
+            if (hands) {
+              let activeNeck: Neck | null = detectedNeck;
+              if (detectedNeck && detectedNeck !== cachedNeck) {
+                cachedNeck = detectedNeck;
+                cachedThumb = currentThumb;
+                cachedNeckTime = time;
+                cachedCropKey = cropKey;
+              } else if (detectedNeck) {
+                cachedNeckTime = time;
+              } else if (stationary && cachedNeck && time - cachedNeckTime <= NECK_HOLD_SECONDS) {
+                // Stationary camera where fingers briefly occluded strings/nut: hold stabilized neck.
+                activeNeck = cachedNeck;
+              } else if (!stationary) {
+                cachedNeck = null;
+                cachedThumb = null;
+              }
+              if (activeNeck) {
+                closeUps++;
+                closeUpTimes.push(Number(time.toFixed(2)));
+                const detected = fingertipFrets(activeNeck, hands.detect(canvas), width, height, cropTop, cropHeight, maxFret);
+                // Two fingertips on the frets at least: one alone may be the thumb or a stray point.
+                if (detected.frets.length >= 2) {
+                  if (!neckAnnounced) {
+                    neckAnnounced = true;
+                    onInsight?.({ kind: 'neck-detected' });
+                  }
+                  observations.push({ time: Number(time.toFixed(2)), handedness: detected.handedness, frets: detected.frets });
+                }
+              }
+            }
+          } catch (error) {
+            // One frame that cannot be read is skipped: the others still tell where the hand is.
+            console.warn('A video frame could not be watched', error);
           }
-        } catch (error) {
-          // One frame that cannot be read is skipped: the others still tell where the hand is.
-          console.warn('A video frame could not be watched', error);
-        }
-        const fraction = Math.min(1, (time + STEP) / video.duration);
-        onProgress?.(fraction);
-        onInsight?.({
-          kind: 'scan-progress',
-          fraction,
-          time,
-          duration: video.duration,
-          frames,
-          tabFrames,
-          handFrames: observations.length,
-        });
-      }, signal);
+          const fraction = Math.min(1, (time + getStep()) / video.duration);
+          onProgress?.(fraction);
+          onInsight?.({
+            kind: 'scan-progress',
+            fraction,
+            time,
+            duration: video.duration,
+            frames,
+            tabFrames,
+            handFrames: observations.length,
+          });
+        },
+        getStep,
+        signal,
+      );
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
       // The video stopped being readable part of the way: what was seen up to there still helps.

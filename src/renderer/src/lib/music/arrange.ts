@@ -100,11 +100,15 @@ export interface ArrangeOptions {
   handWindows?: HandWindow[];
 }
 
-// Per fret outside where the fretting hand was seen (with a fret to spare on each side). The audio
-// decides which notes there are; the video only says which of their places on the neck is played.
-const OUTSIDE_HAND_COST = 1;
-/** A hand seen this close in time to a note tells where it is played. */
+// Per fret outside where the fretting hand was seen (with a fret to spare on each side). Strong
+// enough that Priority B (video hand vision) overrides heuristic neck-position guesses.
+const OUTSIDE_HAND_COST = 3.5;
+/** A hand seen this close in time to a note directly confirms where it is played. */
 const HAND_SECONDS = 0.35;
+/** Maximum gap between two consecutive hand detections across which hand position is interpolated. */
+const HAND_BRIDGE_SECONDS = 2.0;
+/** Edge decay radius around a single hand detection (for brief start/end transitions). */
+const HAND_EDGE_SECONDS = 1.1;
 
 interface ChordPitch {
   pitch: number;
@@ -732,6 +736,44 @@ function nearestHand(windows: HandWindow[], time: number): HandWindow | null {
   return near;
 }
 
+/**
+ * Hand-position guidance for fingering placement (windows must be sorted by time):
+ * - Direct observation within 0.55 s → full weight (1.0)
+ * - Bracketed between two observations <= 2.0 s apart → linearly interpolated (0.85)
+ * - Near a single observation within 1.1 s → decayed weight (0.6)
+ */
+function handGuidance(windows: HandWindow[], time: number): { window: HandWindow; weight: number } | null {
+  if (windows.length === 0) return null;
+  // Binary search for the first window with w.time >= time.
+  let lo = 0;
+  let hi = windows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (windows[mid].time < time) lo = mid + 1;
+    else hi = mid;
+  }
+  const prev = lo > 0 ? windows[lo - 1] : null;
+  const next = lo < windows.length ? windows[lo] : null;
+  const dPrev = prev ? time - prev.time : Infinity;
+  const dNext = next ? next.time - time : Infinity;
+  const closest = dPrev <= dNext ? prev : next;
+  const closestDist = Math.min(dPrev, dNext);
+  if (closest && closestDist <= 0.55) return { window: closest, weight: 1 };
+  if (prev && next && next.time - prev.time <= HAND_BRIDGE_SECONDS) {
+    const t = (time - prev.time) / Math.max(1e-6, next.time - prev.time);
+    return {
+      window: {
+        time,
+        low: Math.round(prev.low + (next.low - prev.low) * t),
+        high: Math.round(prev.high + (next.high - prev.high) * t),
+      },
+      weight: 0.85,
+    };
+  }
+  if (closest && closestDist <= HAND_EDGE_SECONDS) return { window: closest, weight: 0.6 };
+  return null;
+}
+
 /** The frets (above the capo) the hand seen covers, with a fret to spare on each side. */
 function handFrets(window: HandWindow, capo: number): { low: number; high: number } {
   // If a bright capo on the neck was detected as the nut, the vision frets are already relative
@@ -782,6 +824,44 @@ export function arrange(notes: NoteEvent[], options: ArrangeOptions): Arrangemen
 
   let droppedNotes = 0;
   const windows = [...(options.handWindows ?? [])].sort((a, b) => a.time - b.time);
+  const lowestOpen = Math.min(...tuning);
+  const reentrant = isReentrantTuning(tuning);
+
+  // Hand-guided octave sanity check: when the fretting hand is clearly confirmed in the lower/middle
+  // neck (frets <= 10) right at a note's onset, a pitch that can ONLY be played 5+ frets higher
+  // (e.g. fret 15+ while fingers are at frets 7–8) is frequently a 2nd-harmonic octave detection
+  // error — fold it down an octave when that pitch sits directly under the observed hand.
+  if (windows.length > 0) {
+    const minFretFor = (pitch: number) => {
+      let best = Infinity;
+      for (const open of tuning) {
+        const f = pitch - open;
+        if (f >= 0 && f <= frets && f < best) best = f;
+      }
+      return best;
+    };
+    const playableIn = (pitch: number, low: number, high: number) =>
+      tuning.some((open) => {
+        const f = pitch - open;
+        return f >= Math.max(0, low) && f <= Math.min(frets, high);
+      });
+    for (const chord of grid.chords) {
+      const time = Math.min(...chord.pitches.flatMap((p) => p.sources.map((k) => notes[k].start)));
+      const direct = nearestHand(windows, time);
+      if (!direct) continue;
+      const { low, high } = handFrets(direct, capo);
+      if (high > 11) continue;
+      for (const p of chord.pitches) {
+        if (p.hint !== undefined) continue;
+        const minF = minFretFor(p.pitch);
+        const down = p.pitch - 12;
+        if (minF >= high + 5 && down >= lowestOpen && playableIn(down, low, high) && !chord.pitches.some((o) => o.pitch === down)) {
+          p.pitch = down;
+        }
+      }
+    }
+  }
+
   // Keep extra candidates before hand-vision scoring so upper-neck positions matching the video survive.
   const candidateLimit = windows.length > 0 ? MAX_CANDIDATES * 3 : MAX_CANDIDATES;
   const playable: { chord: Chord; candidates: Fingering[] }[] = [];
@@ -790,8 +870,11 @@ export function arrange(notes: NoteEvent[], options: ArrangeOptions): Arrangemen
     droppedNotes += dropped;
     if (candidates.length > 0) playable.push({ chord, candidates });
   }
-  const lowestOpen = Math.min(...tuning);
-  const reentrant = isReentrantTuning(tuning);
+  const entryHand = playable.map(({ chord }) => {
+    if (windows.length === 0) return null;
+    const time = Math.min(...chord.pitches.flatMap((p) => p.sources.map((k) => notes[k].start)));
+    return handGuidance(windows, time);
+  });
   // A lead line (single notes with bends or vibrato nearby) is played in a box, fingers on the frets:
   // open strings there cost more, as they cannot be bent, shaken or muted like the notes around them.
   // Most lead lines sit in the "first box": the hand on the key's tonic on the low string (A minor:
@@ -807,6 +890,8 @@ export function arrange(notes: NoteEvent[], options: ArrangeOptions): Arrangemen
     return box;
   };
   playable.forEach((entry, i) => {
+    // Priority B (video hand vision) overrides heuristic lead-box position guesses.
+    if (entryHand[i]) return;
     const around = playable.slice(Math.max(0, i - LEAD_CONTEXT), i + LEAD_CONTEXT + 1);
     const single = around.filter((p) => p.chord.pitches.length === 1).length >= around.length * 0.8;
     // No bass under it (a fingerstyle melody with its bass is not a lead line).
@@ -827,17 +912,18 @@ export function arrange(notes: NoteEvent[], options: ArrangeOptions): Arrangemen
       };
     });
   });
-  // Where the video shows the hand, the fingerings there.
+  // Priority B: where the video shows the fretting hand, strongly prefer fingerings under it.
   if (windows.length > 0) {
-    const capo = options.capo ?? 0;
-    for (const entry of playable) {
-      const time = Math.min(...entry.chord.pitches.flatMap((p) => p.sources.map((k) => notes[k].start)));
-      const near = nearestHand(windows, time);
-      if (near) {
-        const { low, high } = handFrets(near, capo);
+    for (let i = 0; i < playable.length; i++) {
+      const entry = playable[i];
+      const guidance = entryHand[i];
+      if (guidance) {
+        const { low, high } = handFrets(guidance.window, capo);
         entry.candidates = entry.candidates.map((c) => {
           const outside = c.notes.reduce((sum, n) => sum + (n.fret === 0 ? 0 : Math.max(0, low - n.fret, n.fret - high)), 0);
-          return outside > 0 ? { ...c, cost: c.cost + outside * OUTSIDE_HAND_COST } : c;
+          if (outside <= 0) return c;
+          const farPenalty = outside > 3 ? 0.5 * (outside - 3) ** 2 : 0;
+          return { ...c, cost: c.cost + (outside * OUTSIDE_HAND_COST + farPenalty) * guidance.weight };
         });
       }
       entry.candidates = entry.candidates.sort((a, b) => a.cost - b.cost).slice(0, MAX_CANDIDATES);

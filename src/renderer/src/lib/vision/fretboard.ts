@@ -32,6 +32,8 @@ export interface Neck {
 
 const STRINGS = 6;
 const MODEL_FRETS = 20;
+const FRET_FACTORS = Array.from({ length: MODEL_FRETS - 1 }, (_, i) => 1 - 2 ** (-(i + 1) / 12));
+const FIRST_FRET_FACTOR = FRET_FACTORS[0];
 /**
  * The neck must be large enough to resolve its frets and strings: close-ups (first fret ≥ 8% of
  * width, strings ≥ 18% of height) need 5 matching fret wires; full-neck lesson shots (first fret
@@ -95,8 +97,32 @@ function sobel(g: Gray): { gx: Float32Array; gy: Float32Array } {
 }
 
 const percentile = (values: ArrayLike<number>, p: number) => {
+  const n = values.length;
+  if (n === 0) return 0;
+  // Fast O(n) 256-bin histogram for large arrays (avoids sorting 200k+ floats per frame).
+  if (n >= 256) {
+    let min = values[0];
+    let max = values[0];
+    for (let i = 1; i < n; i++) {
+      const v = values[i];
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    if (max <= min) return min;
+    const BINS = 256;
+    const hist = new Uint32Array(BINS);
+    const inv = (BINS - 1) / (max - min);
+    for (let i = 0; i < n; i++) hist[((values[i] - min) * inv) | 0]++;
+    const target = Math.min(n - 1, Math.floor((p / 100) * n));
+    let acc = 0;
+    for (let b = 0; b < BINS; b++) {
+      acc += hist[b];
+      if (acc > target) return min + (b + 0.5) / inv;
+    }
+    return max;
+  }
   const sorted = Float32Array.from(values).sort();
-  return sorted.length === 0 ? 0 : sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))];
+  return sorted[Math.min(n - 1, Math.floor((p / 100) * n))];
 };
 
 const smooth = (values: Float32Array, width: number) => {
@@ -180,11 +206,12 @@ function rowSharpness(g: Gray, angle: number): number {
   return sum;
 }
 
-/** The strings' angle refined within 2° of a first estimate, to a quarter of a degree. */
-function refineAngle(g: Gray, angle: number): number {
+/** The strings' angle refined within `range` degrees of a first estimate, to a quarter of a degree. */
+function refineAngle(g: Gray, angle: number, rangeDegrees = 2): number {
   let best = angle;
   let bestScore = -1;
-  for (let step = -8; step <= 8; step++) {
+  const steps = Math.max(1, Math.round(rangeDegrees * 4));
+  for (let step = -steps; step <= steps; step++) {
     const candidate = angle + (step * 0.25 * Math.PI) / 180;
     const score = rowSharpness(g, candidate);
     if (score > bestScore) {
@@ -269,78 +296,138 @@ function stringRows(g: Gray, stringCount = STRINGS): { rows: number[]; seen: num
 function looksLikeStrings({ rows, seen }: { rows: number[]; seen: number }, height: number, stringCount = STRINGS): boolean {
   const spread = rows[stringCount - 1] - rows[0];
   const gaps = rows.slice(1).map((r, i) => r - rows[i]);
-  return seen >= stringCount - 1 && spread >= height * MIN_STRING_SPREAD && spread <= height * MAX_STRING_SPREAD && Math.max(...gaps) <= Math.min(...gaps) * 1.6;
+  const maxGap = Math.max(...gaps);
+  const minGap = Math.min(...gaps);
+  // Classical/nylon guitars have dim clear treble strings and fingers cover part of the neck:
+  // allow 4 of 6 strings when their spacing is very uniform (strictly verified by fret inliers below).
+  const minSeen = stringCount >= 6 ? stringCount - 2 : stringCount - 1;
+  const maxRatio = seen < stringCount - 1 ? 1.35 : 1.6;
+  return seen >= minSeen && spread >= height * MIN_STRING_SPREAD && spread <= height * MAX_STRING_SPREAD && maxGap <= minGap * maxRatio;
 }
 
 /** Fret wires: columns where a vertical edge crosses the whole band of strings. */
 function fretColumns(g: Gray, top: number, bottom: number): number[] {
   const profile = new Float32Array(g.width);
-  const column: number[] = [];
+  const y0 = Math.max(0, Math.round(top));
+  const y1 = Math.min(g.height - 1, Math.round(bottom));
+  const len = Math.max(1, y1 - y0 + 1);
+  const column = new Float32Array(len);
+  const idx = Math.min(len - 1, Math.floor(0.4 * len));
   for (let x = 1; x < g.width - 1; x++) {
-    column.length = 0;
-    for (let y = Math.round(top); y <= Math.round(bottom); y++) column.push(Math.abs(at(g, x + 1, y) - at(g, x - 1, y)));
+    for (let y = y0; y <= y1; y++) column[y - y0] = Math.abs(g.data[y * g.width + x + 1] - g.data[y * g.width + x - 1]);
+    column.sort();
     // A low percentile across the strings: a fret crosses all of them, a finger only some.
-    profile[x] = percentile(column, 40);
+    profile[x] = column[idx];
   }
   const p = smooth(profile, 3);
   return peaks(p, 4, percentile(p, 85));
 }
 
-/** The nut: the widest bright bar across the strings (a fret is a thin wire, the nut a block). */
-function findNut(g: Gray, top: number, bottom: number): { from: number; to: number } | null {
+/**
+ * Candidate nut bars across the strings: bright bars wider than a fret wire (0.6%..5.5% of frame
+ * width), ignoring huge bright slabs like a pale spruce guitar body or white shirt that can be
+ * brighter than the nut on classical/acoustic guitars.
+ */
+function findNutCandidates(g: Gray, top: number, bottom: number): { from: number; to: number }[] {
   const bright = new Float32Array(g.width);
-  const column: number[] = [];
+  const y0 = Math.max(0, Math.round(top));
+  const y1 = Math.min(g.height - 1, Math.round(bottom));
+  const len = Math.max(1, y1 - y0 + 1);
+  const column = new Float32Array(len);
+  const idx = Math.min(len - 1, Math.floor(0.3 * len));
   for (let x = 0; x < g.width; x++) {
-    column.length = 0;
-    for (let y = Math.round(top); y <= Math.round(bottom); y++) column.push(at(g, x, y));
-    bright[x] = percentile(column, 30);
+    for (let y = y0; y <= y1; y++) column[y - y0] = g.data[y * g.width + x];
+    column.sort();
+    bright[x] = column[idx];
   }
-  // Brighter than most of the board: halfway between its usual brightness and the brightest bar.
-  const threshold = Math.max(percentile(bright, 97), (percentile(bright, 50) + Math.max(...bright)) / 2);
-  let best: { from: number; to: number } | null = null;
-  let start = -1;
-  for (let x = 0; x <= g.width; x++) {
-    const on = x < g.width && bright[x] >= threshold;
-    if (on && start < 0) start = x;
-    if (!on && start >= 0) {
-      if (!best || x - 1 - start > best.to - best.from) best = { from: start, to: x - 1 };
-      start = -1;
+  const minW = Math.max(3, g.width * 0.006);
+  const maxW = Math.max(minW + 2, g.width * 0.06);
+  const p50 = percentile(bright, 50);
+  const maxB = Math.max(...bright);
+  const seenKeys = new Set<string>();
+  const candidates: { from: number; to: number; score: number }[] = [];
+  // Try both the 97th-percentile threshold (clean necks) and a midpoint threshold (recovers the nut
+  // even when a wide bright guitar body or white sleeve occupies >10% of the frame width and pushes
+  // high percentiles up to 250; wide slabs are rejected by maxW).
+  const thresholds = [
+    Math.max(percentile(bright, 97), p50 + (maxB - p50) * 0.5),
+    p50 + (maxB - p50) * 0.5,
+  ];
+  for (const threshold of thresholds) {
+    let start = -1;
+    for (let x = 0; x <= g.width; x++) {
+      const on = x < g.width && bright[x] >= threshold;
+      if (on && start < 0) start = x;
+      if (!on && start >= 0) {
+        const w = x - 1 - start;
+        if (w >= minW && w <= maxW) {
+          const key = `${start}-${x - 1}`;
+          if (!seenKeys.has(key)) {
+            seenKeys.add(key);
+            let sum = 0;
+            for (let k = start; k < x; k++) sum += bright[k];
+            candidates.push({ from: start, to: x - 1, score: (sum / (w + 1)) * Math.min(w, g.width * 0.025) });
+          }
+        }
+        start = -1;
+      }
     }
   }
-  // Wider than a fret wire: at least 0.6% of the picture.
-  return best && best.to - best.from >= Math.max(3, g.width * 0.006) ? best : null;
+  return candidates.sort((a, b) => b.score - a.score).slice(0, 2);
 }
 
 /** The scale that puts the frets where wires were found, counting from the nut. */
 function fitScale(wires: number[], nut: number, width: number): { scale: number; inliers: number } | null {
   if (wires.length < 4) return null;
-  let best: { score: number; scale: number; inliers: number } | null = null;
-  for (let step = 0; step < 400; step++) {
-    const scale = width * (0.15 + (step * (4 - 0.15)) / 399);
-    const model: number[] = [];
-    for (let n = 1; n < MODEL_FRETS; n++) {
-      const x = nut - scale * (1 - 2 ** (-n / 12));
-      if (x > 0) model.push(x);
+  let bestScore = -Infinity;
+  let bestScale = 0;
+  let bestInliers = 0;
+  const model = new Float64Array(FRET_FACTORS.length);
+  for (let step = 0; step < 300; step++) {
+    const scale = width * (0.15 + (step * (4 - 0.15)) / 299);
+    let mLen = 0;
+    for (let i = 0; i < FRET_FACTORS.length; i++) {
+      const x = nut - scale * FRET_FACTORS[i];
+      if (x > 0) model[mLen++] = x;
+      else break;
     }
-    if (model.length < 4) continue;
-    const spacing = scale * (1 - 2 ** (-1 / 12));
+    if (mLen < 4) continue;
+    const spacing = scale * FIRST_FRET_FACTOR;
+    const tol = spacing * 0.12;
     let inliers = 0;
     let off = 0;
-    for (const w of wires) {
-      const d = Math.min(...model.map((m) => Math.abs(m - w)));
-      if (d < spacing * 0.12) {
+    for (let wi = 0; wi < wires.length; wi++) {
+      const w = wires[wi];
+      let d = Infinity;
+      for (let mi = 0; mi < mLen; mi++) {
+        const diff = Math.abs(model[mi] - w);
+        if (diff < d) d = diff;
+      }
+      if (d < tol) {
         inliers += 1;
         off += d / spacing;
       }
     }
     const score = inliers - 0.02 * off;
-    if (!best || score > best.score) best = { score, scale, inliers };
+    if (score > bestScore) {
+      bestScore = score;
+      bestScale = scale;
+      bestInliers = inliers;
+    }
   }
-  return best && { scale: best.scale, inliers: best.inliers };
+  return bestScore > -Infinity ? { scale: bestScale, inliers: bestInliers } : null;
 }
 
-/** The neck in a frame, when it is seen close enough to tell its frets apart; null otherwise. */
-export function findNeck(g: Gray, stringCount = STRINGS): Neck | null {
+/**
+ * The neck in a frame, when it is seen close enough to tell its frets apart; null otherwise.
+ * When `hintAngle` (from the previous frame) is supplied, it is tried first so stationary shots
+ * skip the expensive full-frame edge-orientation search.
+ */
+export function findNeck(g: Gray, stringCount = STRINGS, hintAngle?: number): Neck | null {
+  if (hintAngle !== undefined) {
+    const quick = neckAlong(g, refineAngle(g, hintAngle, 1.5), stringCount);
+    if (quick) return quick;
+  }
   let best: Neck | null = null;
   for (const rough of stringAngles(g)) {
     const neck = neckAlong(g, refineAngle(g, rough), stringCount);
@@ -356,28 +443,30 @@ function neckAlong(g: Gray, angle: number, stringCount = STRINGS): Neck | null {
   const strings = found.rows;
   const top = strings[0];
   const bottom = strings[stringCount - 1];
-  const nutBar = findNut(straight, top, bottom);
-  if (!nutBar) return null;
+  const nutBars = findNutCandidates(straight, top, bottom);
+  if (nutBars.length === 0) return null;
   const wires = fretColumns(straight, top, bottom);
   // The frets lie on the body's side of the nut, whichever end of the picture the headstock is at:
   // the side where they fit the fret rule best.
   const spread = bottom - top;
   const closeStrings = spread >= g.height * MIN_STRING_SPREAD_CLOSE;
   let best: Neck | null = null;
-  for (const mirrored of [false, true]) {
-    const along = (x: number) => (mirrored ? straight.width - 1 - x : x);
-    const nut = mirrored ? along(nutBar.to) : nutBar.from;
-    const fit = fitScale(
-      wires.map(along).filter((x) => x < nut - 5).sort((a, b) => a - b),
-      nut,
-      straight.width,
-    );
-    if (!fit) continue;
-    const firstFret = fit.scale * (1 - 2 ** (-1 / 12));
-    if (firstFret < g.width * MIN_FIRST_FRET) continue;
-    const needed = closeStrings && firstFret >= g.width * MIN_FIRST_FRET_CLOSE ? MIN_INLIERS_CLOSE : MIN_INLIERS_MEDIUM;
-    if (fit.inliers < needed) continue;
-    if (!best || fit.inliers > best.inliers) best = { angle, strings, nut, scale: fit.scale, mirrored, inliers: fit.inliers };
+  for (const nutBar of nutBars) {
+    for (const mirrored of [false, true]) {
+      const along = (x: number) => (mirrored ? straight.width - 1 - x : x);
+      const nut = mirrored ? along(nutBar.to) : nutBar.from;
+      const fit = fitScale(
+        wires.map(along).filter((x) => x < nut - 5).sort((a, b) => a - b),
+        nut,
+        straight.width,
+      );
+      if (!fit) continue;
+      const firstFret = fit.scale * (1 - 2 ** (-1 / 12));
+      if (firstFret < g.width * MIN_FIRST_FRET) continue;
+      const needed = closeStrings && firstFret >= g.width * MIN_FIRST_FRET_CLOSE && found.seen >= stringCount - 1 ? MIN_INLIERS_CLOSE : MIN_INLIERS_MEDIUM;
+      if (fit.inliers < needed) continue;
+      if (!best || fit.inliers > best.inliers) best = { angle, strings, nut, scale: fit.scale, mirrored, inliers: fit.inliers };
+    }
   }
   return best;
 }

@@ -107,4 +107,19 @@ describe('findNeck', () => {
     }
     expect(findNeck({ width: WIDTH, height: HEIGHT, data })).toBeNull();
   });
+
+  it('finds the nut even when a bright guitar body slab is in frame and supports hintAngle', () => {
+    const { picture, fretCenter } = drawNeck(6);
+    // Simulate a bright pale spruce soundboard on the left side of the frame (much wider than the nut).
+    for (let y = 100; y < 270; y++) {
+      for (let x = 0; x < 95; x++) picture.data[y * WIDTH + x] = 250;
+    }
+    const neck = findNeck(picture)!;
+    expect(neck).not.toBeNull();
+    expect(fretAt(neck, fretCenter(7, 2), WIDTH, HEIGHT)).toBe(7);
+    // Fast hintAngle tracking matches the same neck.
+    const tracked = findNeck(picture, 6, neck.angle)!;
+    expect(tracked).not.toBeNull();
+    expect(fretAt(tracked, fretCenter(7, 2), WIDTH, HEIGHT)).toBe(7);
+  });
 });

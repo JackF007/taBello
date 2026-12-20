@@ -106,6 +106,14 @@ describe('arrange', () => {
     const capo2 = (handWindows?: ArrangeOptions['handWindows']) => bars(b3, { ...at120, capo: 2, handWindows })[0][0].notes.map((n) => [n.string, n.fret]);
     expect(capo2()).toEqual([[3, 2]]);
     expect(capo2([{ time: 0, low: 9, high: 11 }])).toEqual([[2, 7]]);
+    // Interpolates hand position across a brief 1.5 s occlusion gap and folds an impossible
+    // fret-15 octave-up overtone (G5=79) back to G4 (fret 8 on B) when hand is confirmed at 7–8.
+    const bridged = [note(0.01, 67, 0.45), note(0.75, 66, 0.45), note(1.5, 79, 0.45)];
+    const handAt78 = [{ time: 0, low: 7, high: 8 }, { time: 1.5, low: 7, high: 8 }];
+    const fretsWithHand = bars(bridged, { ...at120, handWindows: handAt78 })
+      .flat()
+      .flatMap((b) => b.notes.filter((n) => !n.tied).map((n) => n.fret));
+    expect(fretsWithHand).toEqual([8, 7, 8]);
   });
 
   it('checks the tab against the hand seen in the video', () => {

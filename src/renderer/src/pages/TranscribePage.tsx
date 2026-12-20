@@ -76,6 +76,9 @@ const TranscribePage = () => {
 
   const videoJobRef = useRef(false);
   const videoAbortRef = useRef<AbortController | null>(null);
+  const startVisionRef = useRef<(() => void) | null>(null);
+  const audioDoneRef = useRef(false);
+  const visionFractionRef = useRef(0);
   const activeInstrumentRef = useRef<InstrumentId>('guitar');
   const finishedCleanlyRef = useRef(false);
 
@@ -103,8 +106,10 @@ const TranscribePage = () => {
         pushThought('extracting', 'Extracting audio track and checking for musical instruments (rejecting speech, noise or silence)…');
       } else if (next.stage === 'separating') {
         pushThought('separating', `Musical signal confirmed — isolating the ${instName} stem from the mix…`);
+        if (videoJobRef.current) startVisionRef.current?.();
       } else if (next.stage === 'transcribing') {
         pushThought('transcribing', 'Audio verified — listening for notes, chords, rhythmic attacks and pitch contours…');
+        if (videoJobRef.current) startVisionRef.current?.();
       } else if (next.stage === 'saving' && !videoJobRef.current) {
         pushThought('saving', 'Building final score and saving project…');
       }
@@ -135,6 +140,8 @@ const TranscribePage = () => {
   ) => {
     const isVideo = !!videoFile && isVideoFile(videoFile.name);
     videoJobRef.current = isVideo;
+    audioDoneRef.current = false;
+    visionFractionRef.current = 0;
     finishedCleanlyRef.current = false;
     activeInstrumentRef.current = part;
     setSource({ name, isolate: withIsolation, video: isVideo });
@@ -145,93 +152,108 @@ const TranscribePage = () => {
 
     let createdProjectId: string | null = null;
     let previewUrl: string | null = null;
+    const visionTask: { promise: Promise<Awaited<ReturnType<typeof watchHand>>> | null } = { promise: null };
+    const inst = INSTRUMENTS[part];
+    const stringCount = inst.tunings[0].strings.length;
+    const controller = isVideo && videoFile ? new AbortController() : null;
+    if (controller) videoAbortRef.current = controller;
+
+    // Launches video scanning (on-screen tabs + fretting hand) in parallel with audio inference
+    // as soon as audio extraction confirms a musical signal, cutting total wait time dramatically.
+    const startVision = () => {
+      if (!isVideo || !videoFile || !controller || visionTask.promise || controller.signal.aborted) return;
+      previewUrl = URL.createObjectURL(videoFile);
+      pushThought('watching-start', 'Scanning video frames in parallel for on-screen tablature and fretting hand…');
+      visionTask.promise = watchHand(previewUrl, {
+        signal: controller.signal,
+        stringCount,
+        maxFret: inst.frets,
+        onProgress: (fraction) => {
+          visionFractionRef.current = fraction;
+          if (!controller.signal.aborted && audioDoneRef.current) {
+            setProgress({ stage: 'watching', fraction });
+          }
+        },
+        onInsight: (insight) => {
+          if (insight.kind === 'tab-detected') {
+            pushThought('watching-tab', 'On-screen tablature spotted — reading fret numbers, strings and highlighted bars…');
+          } else if (insight.kind === 'neck-detected') {
+            pushThought('watching-neck', 'Instrument neck and fretting hand detected — tracking finger positions across the fretboard…');
+          } else if (insight.kind === 'scan-progress') {
+            setScanStats({
+              time: insight.time,
+              duration: insight.duration,
+              frames: insight.frames,
+              tabFrames: insight.tabFrames,
+              handFrames: insight.handFrames,
+            });
+            if (insight.fraction >= 0.35 && insight.tabFrames > 0) {
+              pushThought(
+                'watching-mid',
+                'Following scrolling tab bars and cross-checking fret digits across consecutive frames…',
+              );
+            } else if (insight.fraction >= 0.45 && insight.tabFrames === 0 && insight.handFrames === 0) {
+              pushThought(
+                'watching-mid-hand',
+                'Scanning video timeline for neck close-ups and fret positions…',
+              );
+            }
+            if (insight.fraction >= 0.72 && insight.tabFrames > 0) {
+              pushThought(
+                'watching-consensus',
+                'Building consensus readings for each highlighted bar to filter out compression artifacts…',
+              );
+            }
+            if (insight.fraction >= 0.9) {
+              pushThought(
+                'watching-wrap',
+                insight.tabFrames > 0
+                  ? 'Finishing visual scan — preparing to compare on-screen tablature against detected audio notes…'
+                  : 'Finishing visual scan — preparing to apply tracked hand positions to the arrangement…',
+              );
+            }
+          }
+        },
+      });
+    };
+    startVisionRef.current = startVision;
+
     try {
       const result = await transcribe();
       if (!result.ok) {
+        controller?.abort();
+        await visionTask.promise?.catch(() => undefined);
         if (result.error.code === 'cancelled') toast({ title: 'Transcription cancelled' });
         else setError(result.error.message);
         return;
       }
 
       createdProjectId = result.value.id;
+      audioDoneRef.current = true;
 
-      // For videos, run visual analysis (on-screen tablature + fretting hand) right here during
-      // initial loading and prioritize the video's tab automatically when it matches the recording.
-      if (isVideo && videoFile) {
-        const controller = new AbortController();
-        videoAbortRef.current = controller;
-        const inst = INSTRUMENTS[part];
-        const stringCount = inst.tunings[0].strings.length;
-        setProgress({ stage: 'watching', fraction: 0 });
-        pushThought(
-          'watching-start',
-          `Detected ${result.value.noteCount} audio notes — scanning video frames for on-screen tablature and fretting hand…`,
-        );
-
-        previewUrl = URL.createObjectURL(videoFile);
+      // Finish visual analysis (already running in parallel if audio took >1s) and evaluate
+      // Priority A (on-screen tab + audio) → Priority B (fretting hand + audio) → Priority C (audio).
+      if (isVideo && videoFile && controller) {
+        startVision();
+        setProgress({ stage: 'watching', fraction: visionFractionRef.current });
         try {
-          const vision = await watchHand(previewUrl, {
-            signal: controller.signal,
-            stringCount,
-            maxFret: inst.frets,
-            onProgress: (fraction) => {
-              if (!controller.signal.aborted) setProgress({ stage: 'watching', fraction });
-            },
-            onInsight: (insight) => {
-              if (insight.kind === 'tab-detected') {
-                pushThought('watching-tab', 'On-screen tablature spotted — reading fret numbers, strings and highlighted bars…');
-              } else if (insight.kind === 'neck-detected') {
-                pushThought('watching-neck', 'Instrument neck and fretting hand detected — tracking finger positions across the fretboard…');
-              } else if (insight.kind === 'scan-progress') {
-                setScanStats({
-                  time: insight.time,
-                  duration: insight.duration,
-                  frames: insight.frames,
-                  tabFrames: insight.tabFrames,
-                  handFrames: insight.handFrames,
-                });
-                if (insight.fraction >= 0.35 && insight.tabFrames > 0) {
-                  pushThought(
-                    'watching-mid',
-                    'Following scrolling tab bars and cross-checking fret digits across consecutive frames…',
-                  );
-                } else if (insight.fraction >= 0.45 && insight.tabFrames === 0) {
-                  pushThought(
-                    'watching-mid-hand',
-                    'Scanning video timeline for neck close-ups and fret positions…',
-                  );
-                }
-                if (insight.fraction >= 0.72 && insight.tabFrames > 0) {
-                  pushThought(
-                    'watching-consensus',
-                    'Building consensus readings for each highlighted bar to filter out compression artifacts…',
-                  );
-                }
-                if (insight.fraction >= 0.9) {
-                  pushThought(
-                    'watching-wrap',
-                    insight.tabFrames > 0
-                      ? 'Finishing visual scan — preparing to compare on-screen tablature against detected audio notes…'
-                      : 'Finishing visual scan — preparing to apply tracked hand positions to the arrangement…',
-                  );
-                }
-              }
-            },
-          });
+          const vision = await visionTask.promise!;
 
           if (controller.signal.aborted) throw new DOMException('Stopped', 'AbortError');
           await requireApi().saveProjectVision(createdProjectId, vision);
 
+          let usedVideoTab = false;
           if (vision.tab) {
             const loaded = await requireApi().getProject(createdProjectId);
             const heard = loaded.ok ? loaded.value.notes : [];
             const evaluation = evaluateVideoTab(vision.tab, heard, inst.tunings);
             if (evaluation?.preferVideoTab) {
+              usedVideoTab = true;
               const bpm = Math.round((4 * 60) / evaluation.reading.barSeconds);
               const matchPct = Math.round(evaluation.audioMatchRatio * 100);
               pushThought(
                 'compare-tab',
-                `Comparing on-screen tab (${evaluation.reading.count} notes, ${vision.tab.bars.length} bars, ${evaluation.tuning.name}, ~${bpm} BPM) with audio (${matchPct}% pitch match) — video tab is more accurate, prioritizing it and syncing timing…`,
+                `Priority A · On-screen tab confirmed by audio (${matchPct}% pitch match, ${evaluation.reading.count} notes, ${vision.tab.bars.length} bars, ${evaluation.tuning.name}, ~${bpm} BPM) — prioritizing video tab and syncing beats…`,
               );
               const applied = await requireApi().applyProjectVideoTab(createdProjectId, {
                 notes: evaluation.reading.notes,
@@ -245,13 +267,19 @@ const TranscribePage = () => {
               const matchPct = Math.round(evaluation.audioMatchRatio * 100);
               pushThought(
                 'compare-audio',
-                `On-screen tab had low agreement with the played audio (${matchPct}% match) — keeping the audio transcription.`,
+                `On-screen tab had low agreement with played audio (${matchPct}% match) — falling back to hand & audio analysis.`,
               );
             }
-          } else if (vision.windows.length > 0) {
-            pushThought('compare-hand', 'No on-screen tab found — using tracked fretting hand positions to guide fret placement.');
-          } else {
-            pushThought('compare-none', 'No on-screen tab detected — finalizing tablature from the audio recording.');
+          }
+          if (!usedVideoTab && vision.windows.length > 0) {
+            const lowFret = Math.min(...vision.windows.map((w) => w.low));
+            const highFret = Math.max(...vision.windows.map((w) => w.high));
+            pushThought(
+              'compare-hand',
+              `Priority B · Fretting hand tracked across ${vision.windows.length} moments (frets ${lowFret}–${highFret}) — prioritizing observed hand positions over audio-only guesses.`,
+            );
+          } else if (!usedVideoTab) {
+            pushThought('compare-none', 'Priority C · No on-screen tab or clear fretboard view detected — finalizing from audio and playability.');
           }
         } catch (visionError) {
           if (visionError instanceof DOMException && visionError.name === 'AbortError') {
@@ -283,6 +311,8 @@ const TranscribePage = () => {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      startVisionRef.current = null;
+      audioDoneRef.current = false;
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       videoJobRef.current = false;
       videoAbortRef.current = null;
@@ -331,17 +361,16 @@ const TranscribePage = () => {
   useEffect(() => {
     if (!progress || !source || finishedCleanlyRef.current) return;
     const activeThought = thoughts.at(-1)?.text ?? '';
-    const meta =
-      progress.stage === 'watching' && scanStats
-        ? [
-            `${formatDuration(scanStats.time)} / ${formatDuration(scanStats.duration)}`,
-            `${scanStats.frames}f`,
-            scanStats.tabFrames > 0 ? `${scanStats.tabFrames} tab` : '',
-            scanStats.handFrames > 0 ? `${scanStats.handFrames} hand` : '',
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        : undefined;
+    const meta = scanStats
+      ? [
+          `${formatDuration(scanStats.time)} / ${formatDuration(scanStats.duration)}`,
+          `${scanStats.frames}f`,
+          scanStats.tabFrames > 0 ? `${scanStats.tabFrames} tab` : '',
+          scanStats.handFrames > 0 ? `${scanStats.handFrames} hand` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : undefined;
     void tabello?.setActivityStatus({
       state: 'active',
       title: source.name,
@@ -513,7 +542,7 @@ const TranscribePage = () => {
                         />
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
-                        {progress.stage === 'watching' && scanStats ? (
+                        {scanStats ? (
                           <>
                             <span>
                               Video {formatDuration(scanStats.time)} / {formatDuration(scanStats.duration)} · {scanStats.frames} frames
