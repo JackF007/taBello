@@ -230,3 +230,24 @@ describe('repeated patterns and chart shapes', () => {
     expect(frets).toEqual([0, 0, 1, 2, 3]);
   });
 });
+
+it('lets D ring under F instead of cutting it off on the same string', () => {
+  const notes = [
+    { start: 0, duration: 1.5, pitch: 50, velocity: 0.7 },
+    { start: EIGHTH, duration: 0.5, pitch: 53, velocity: 0.7 },
+  ];
+  const { bars } = arrange(notes, { tuning: STANDARD, frets: 22, bpm: BPM, offset: 0, voices: false });
+  const attacks = bars.flat().flatMap((beat) => beat.notes.filter((n) => !n.tied));
+  expect(attacks).toHaveLength(2);
+  expect(attacks[0].string).not.toBe(attacks[1].string);
+});
+
+it('uses TabCNN positions only in standard tuning and preserves manual fingering', () => {
+  const options = { tuning: STANDARD, frets: 22, bpm: BPM, offset: 0.5, voices: false };
+  const place = (note: NoteEvent, capo = 0) =>
+    arrange([note], { ...options, capo }).bars.flat().flatMap((b) => b.notes)[0].string;
+  const note = { pitch: 64, velocity: 0.8, duration: 0.3, start: 0.5 };
+  expect(place({ ...note, suggestedString: 3 })).toBe(3);
+  expect(place({ ...note, suggestedString: 3, string: 4 })).toBe(4);
+  expect(place({ ...note, suggestedString: 3 }, 1)).toBe(place(note, 1));
+});

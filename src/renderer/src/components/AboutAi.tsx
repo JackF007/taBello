@@ -27,17 +27,23 @@ const AboutAi = ({ className }: { className?: string }) => {
           <Brain className="h-4 w-4 mr-1 text-gh-yellow" /> How TaBello listens
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>How TaBello listens</DialogTitle>
           <DialogDescription>
-            Three AI models, all running on your computer. Your recordings are never uploaded, and nothing learns from them.
+            All models run on your computer. Your recordings are never uploaded, and nothing learns from them.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <Model icon={<AudioWaveform className="h-4 w-4" />} title="Basic Pitch" by="Spotify, Apache-2.0">
             <p className="text-muted-foreground">
               Hears which notes are played and when, in every transcription. It is part of TaBello (under 1 MB) and always there.
+            </p>
+          </Model>
+          <Model icon={<Music className="h-4 w-4" />} title="Guitar+ · TabCNN GuitarProFX" by="Pedroza et al., CC BY 4.0">
+            <p className="text-muted-foreground">
+              Checks strings and frets on a standard six-string guitar. Included offline. If the results agree enough to combine,
+              compare the original notes under Versions → Basic Pitch. Detected returns to the combined result.
             </p>
           </Model>
           <Model icon={<Layers className="h-4 w-4" />} title="Demucs, the separation model" by="Meta">

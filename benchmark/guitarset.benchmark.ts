@@ -17,6 +17,11 @@ const assets = {
   modelDir: path.join(path.dirname(require.resolve('@spotify/basic-pitch/package.json')), 'model'),
 };
 
+const tabCNN = process.env.GUITARSET_TABCNN === '1' ? {
+  modelPath: path.join(import.meta.dirname, '../resources/tabcnn/tabcnn-gpfx.onnx'),
+  wasmDir: path.dirname(require.resolve('onnxruntime-web')),
+  threads: 2,
+} : undefined;
 const root = process.env.GUITARSET_DIR;
 const audioFolder = process.env.GUITARSET_AUDIO ?? 'audio_mono-mic';
 const suffix = audioFolder === 'audio_mono-mic' ? '_mic.wav' : audioFolder.includes('mix') ? '_mix.wav' : '_hex_cln.wav';
@@ -40,7 +45,7 @@ describe.skipIf(!root)('GuitarSet benchmark', () => {
         console.warn(`Skipping ${track}: no audio at ${audioPath}`);
         continue;
       }
-      const result = await benchmarkTrack({ jamsPath: path.join(annotations, track), audioPath, ffmpegPath: ffmpegPath!, assets, sensitivity });
+      const result = await benchmarkTrack({ jamsPath: path.join(annotations, track), audioPath, ffmpegPath: ffmpegPath!, assets, sensitivity, tabCNN });
       results.push(result);
       console.log(
         `${result.track}: F1 ${percent(result.f1)}, with offsets ${percent(result.offsetF1)}, fragmentation ${result.fragmentation.toFixed(2)}, ` +
@@ -66,7 +71,7 @@ describe.skipIf(!root)('GuitarSet benchmark', () => {
     const out = path.join(import.meta.dirname, 'results');
     await mkdir(out, { recursive: true });
     const file = path.join(out, `guitarset-${sensitivity}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
-    await writeFile(file, JSON.stringify({ audioFolder, sensitivity, summary, results }, null, 2));
+    await writeFile(file, JSON.stringify({ audioFolder, sensitivity, tabCNN: !!tabCNN, summary, results }, null, 2));
     console.log(`Results written to ${file}`);
   });
 });

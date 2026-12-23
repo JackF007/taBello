@@ -4,8 +4,7 @@
 // Only the parts asked for are rebuilt (never the drums), each mixed down to mono. Both the
 // four-part export of demucs-js and the six-part htdemucs_6s export of unblend are read.
 import * as ort from 'onnxruntime-web';
-import { pathToFileURL } from 'node:url';
-import path from 'node:path';
+import { configureRuntime } from '../onnx';
 import { PipelineError } from '../transcription/pipeline';
 import { ispec, magnitude, spec, type ComplexTensor, type Tensor } from './demucs-js/dsp.js';
 
@@ -29,26 +28,15 @@ export interface SeparateOptions {
   signal?: AbortSignal;
 }
 
-let configured = false;
-
-function configureRuntime(wasmDir: string, threads = 0): void {
-  if (configured) return;
-  const url = (file: string) => pathToFileURL(path.join(wasmDir, file)).href;
-  ort.env.wasm.wasmPaths = { mjs: url('ort-wasm-simd-threaded.mjs'), wasm: url('ort-wasm-simd-threaded.wasm') };
-  ort.env.wasm.numThreads = threads;
-  ort.env.logLevel = 'error';
-  configured = true;
-}
-
 /** Chunk [offset, offset + length) of a planar [2, total] signal, centred in `target` samples. */
 function paddedChunk(left: Float32Array, right: Float32Array, offset: number, length: number, target: number): Tensor {
   const total = left.length;
   const start = offset - Math.floor((target - length) / 2);
   const data = new Float32Array(2 * target);
-  for (let i = Math.max(0, -start); i < target && start + i < total; i++) {
-    data[i] = left[start + i];
-    data[target + i] = right[start + i];
-  }
+  const from = Math.max(0, start);
+  const to = Math.min(total, start + target);
+  data.set(left.subarray(from, to), from - start);
+  data.set(right.subarray(from, to), target + from - start);
   return { data, shape: [1, 2, target] };
 }
 
@@ -85,8 +73,8 @@ function splitSourceMask(real: Tensor, imag: Tensor, source: number): ComplexTen
   const size = channels * freq * time;
   const shape = [1, 1, channels, freq, time];
   return {
-    real: { data: real.data.slice(source * size, (source + 1) * size), shape },
-    imag: { data: imag.data.slice(source * size, (source + 1) * size), shape },
+    real: { data: real.data.subarray(source * size, (source + 1) * size), shape },
+    imag: { data: imag.data.subarray(source * size, (source + 1) * size), shape },
   };
 }
 
@@ -205,7 +193,7 @@ export async function separateSource(left: Float32Array, right: Float32Array, so
 /**
  * Halves the sample rate (44.1 → 22.05 kHz) with a windowed-sinc low-pass filter, for Basic Pitch.
  */
-export function halveSampleRate(input: Float32Array): Float32Array {
+export function createHalfRateSink(inputLength: number) {
   const taps = 31;
   const half = (taps - 1) / 2;
   // Cut-off at 90% of the new Nyquist frequency (≈ 9.9 kHz), in cycles per input sample; Blackman window.
@@ -217,15 +205,36 @@ export function halveSampleRate(input: Float32Array): Float32Array {
     return sinc * blackman;
   });
   const sum = kernel.reduce((s, v) => s + v, 0);
-  const out = new Float32Array(Math.floor(input.length / 2));
-  for (let o = 0; o < out.length; o++) {
-    const center = 2 * o;
-    let acc = 0;
-    for (let k = 0; k < taps; k++) {
-      const j = center + k - half;
-      if (j >= 0 && j < input.length) acc += input[j] * kernel[k];
+  const out = new Float32Array(Math.floor(inputLength / 2));
+  // A stretch may end on either sample of a pair. Keep the 15 samples either side of
+  // the next output centre so the filter sees exactly the same signal at every seam.
+  let tail = new Float32Array(0);
+  let received = 0;
+  let written = 0;
+  function write(samples: Float32Array) {
+    if (received + samples.length > inputLength) throw new RangeError('Too many samples for the separated track.');
+    const base = received - tail.length;
+    const block = new Float32Array(tail.length + samples.length);
+    block.set(tail);
+    block.set(samples, tail.length);
+    received += samples.length;
+    while (written < out.length && (received === inputLength || 2 * written + half < received)) {
+      const first = 2 * written - half - base;
+      let acc = 0;
+      for (let k = Math.max(0, -first); k < taps && first + k < block.length; k++) acc += block[first + k] * kernel[k];
+      out[written++] = acc / sum;
     }
-    out[o] = acc / sum;
+    tail = block.slice(Math.max(0, 2 * written - half - base));
   }
-  return out;
+  function finish() {
+    if (received !== inputLength) throw new RangeError('Incomplete separated track.');
+    return out;
+  }
+  return { write, finish };
+}
+
+export function halveSampleRate(input: Float32Array): Float32Array {
+  const sink = createHalfRateSink(input.length);
+  sink.write(input);
+  return sink.finish();
 }

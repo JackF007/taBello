@@ -16,7 +16,8 @@ function transcriptionAssets(): Plugin {
   const sources = {
     wasm: dirname(require.resolve('@tensorflow/tfjs-backend-wasm')),
     model: join(dirname(require.resolve('@spotify/basic-pitch/package.json')), 'model'),
-    // ONNX Runtime (source separation): the threaded WebAssembly build and its loader.
+    tabcnn: join(import.meta.dirname, 'resources/tabcnn'),
+    // ONNX Runtime (separation and fret estimation): the threaded WebAssembly build and its loader.
     ort: dirname(require.resolve('onnxruntime-web')),
   };
   const include = (folder: string, file: string) =>

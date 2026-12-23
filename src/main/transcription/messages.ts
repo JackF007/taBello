@@ -17,6 +17,7 @@ export interface WorkerRequest {
   range?: { minHz: number; maxHz: number };
   /** Tell bowed notes (a violin) from the plucked ones and return them apart (guitar, ukulele). */
   splitBowed?: boolean;
+  tabCNN?: boolean;
 }
 
 /** Main → transcription worker. */
@@ -30,6 +31,8 @@ export type WorkerMessage =
   | {
       type: 'result';
       notes: NoteEvent[];
+      tone?: import('../../shared/tone').ToneProfile;
+      basicNotes?: NoteEvent[];
       durationSeconds: number;
       metronome?: ClickTrack;
       /** Parts saved in `separation.stemsDir` (those with music in them). */

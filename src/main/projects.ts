@@ -1,5 +1,6 @@
 // Local project library: one folder per project under <userData>/projects,
 // holding a small meta.json (listed often) and a larger notes.json (loaded on open).
+import { validTone, type ToneProfile } from '../shared/tone';
 import { app } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { access, constants, copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -179,6 +180,7 @@ function sanitizeNotes(notes: NoteEvent[]): NoteEvent[] {
     duration: n.duration,
     pitch: n.pitch,
     velocity: n.velocity,
+    ...(n.suggestedString !== undefined ? { suggestedString: n.suggestedString } : {}),
     ...(n.string !== undefined ? { string: n.string } : {}),
     ...(n.attack !== undefined ? { attack: n.attack } : {}),
     ...(n.onset !== undefined ? { onset: n.onset } : {}),
@@ -218,8 +220,8 @@ async function readMeta(dir: string): Promise<StoredMeta | null> {
   try {
     const meta = JSON.parse(await readFile(path.join(dir, 'meta.json'), 'utf8')) as StoredMeta;
     if (meta.schemaVersion !== 1) return null;
-    const { tracks, ...rest } = meta;
-    return { ...rest, settings: normalizeSettings(meta.settings), ...(isValidTracks(tracks) && tracks.length ? { tracks } : {}) };
+    const { tracks, tone, ...rest } = meta;
+    return { ...rest, ...(validTone(tone) ? { tone } : {}), settings: normalizeSettings(meta.settings), ...(isValidTracks(tracks) && tracks.length ? { tracks } : {}) };
   } catch {
     return null;
   }
@@ -311,7 +313,7 @@ export function isValidVision(value: unknown): value is HandVision {
   const { version, windows, frames, closeUps, tab } = value as Record<string, unknown>;
   const count = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 1_000_000;
   return (
-    (version === 1 || version === 2 || version === 3 || version === 4) &&
+    (version === 1 || version === 2 || version === 3 || version === 4 || version === 5) &&
     (tab === undefined || isValidVideoTab(tab)) &&
     count(frames) &&
     count(closeUps) &&
@@ -334,10 +336,11 @@ export function isValidNotes(value: unknown): value is NoteEvent[] {
     value.length <= MAX_NOTES &&
     value.every((note: unknown) => {
       if (typeof note !== 'object' || note === null) return false;
-      const { start, duration, pitch, velocity, string, attack, onset, bend, release, slideIn, slideOut, vibrato, exactLength } = note as Record<string, unknown>;
+      const { start, duration, pitch, velocity, string, suggestedString, attack, onset, bend, release, slideIn, slideOut, vibrato, exactLength } = note as Record<string, unknown>;
       const optional = (value: unknown, valid: (v: unknown) => boolean) => value === undefined || valid(value);
       const isBoolean = (v: unknown) => typeof v === 'boolean';
       return (
+        optional(suggestedString, (v) => Number.isInteger(v) && isFiniteNumber(v, 0, 5)) &&
         optional(attack, (v) => isFiniteNumber(v, 0, 1)) &&
         optional(onset, (v) => isFiniteNumber(v, 0, 1)) &&
         optional(bend, (v) => isFiniteNumber(v, 0, 4)) &&
@@ -362,6 +365,9 @@ export async function createProject(input: {
   instrument: InstrumentId;
   notes: NoteEvent[];
   durationSeconds: number;
+  /** Alternate Basic Pitch result for Guitar+ comparisons. */
+  basicNotes?: NoteEvent[];
+  tone?: ToneProfile;
   /** Defaults to the file name. */
   title?: string;
   isolated?: boolean;
@@ -377,6 +383,7 @@ export async function createProject(input: {
 
   const now = new Date().toISOString();
   const sourceName = path.basename(input.sourcePath);
+  const standardGuitar = input.instrument === 'guitar' && !!input.basicNotes;
   const meta: StoredMeta = {
     schemaVersion: 1,
     id,
@@ -387,7 +394,8 @@ export async function createProject(input: {
     sourcePath: input.sourcePath,
     durationSeconds: input.durationSeconds,
     noteCount: input.notes.length,
-    settings: { instrument: input.instrument, tuningId: null, tempo: null, capo: null, meter: null, chords: true, techniques: true, tempoMode: 'auto', transpose: 0, part: 'all', videoHand: true },
+    ...(validTone(input.tone) ? { tone: input.tone } : {}),
+    settings: { instrument: input.instrument, tuningId: standardGuitar ? 'standard' : null, tempo: null, capo: standardGuitar ? 0 : null, meter: null, chords: true, techniques: true, tempoMode: 'auto', transpose: 0, part: 'all', videoHand: true },
     ...(input.isolated ? { isolated: true } : {}),
   };
   const tracks: TrackInfo[] = [];
@@ -404,6 +412,11 @@ export async function createProject(input: {
     tracks.push({ id: 'bowed', transcribed: true, audio: false });
   }
   if (tracks.length) meta.tracks = tracks;
+  if (input.basicNotes?.length) {
+    const notes = sanitizeNotes(input.basicNotes);
+    const version = { id: randomUUID().replaceAll('-', '').slice(0, 12), name: 'Basic Pitch', createdAt: now, noteCount: notes.length, notes };
+    await writeJsonAtomic(path.join(dir, VERSIONS), { current: null, versions: [version] });
+  }
   await writeJsonAtomic(path.join(dir, 'notes.json'), input.notes);
   if (input.metronome) await writeJsonAtomic(path.join(dir, METRONOME), input.metronome);
   await writeJsonAtomic(path.join(dir, 'meta.json'), meta);
@@ -478,9 +491,26 @@ export async function applyProjectVideoTab(
     if (!dir || !meta) return null;
     const { tunings } = INSTRUMENTS[meta.settings.instrument];
     if (!tunings.some((t) => t.id === payload.tuningId)) return null;
+    // A background video scan can finish after the first edit or version save.
+    // Never replace a draft, its original transcription or a saved version.
+    try {
+      await access(path.join(dir, ORIGINAL_NOTES));
+      return null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
     const clean = sanitizeNotes(payload.notes);
+    // Keep an audio-only comparison before promoting an on-screen score.
+    const stored = await readVersions(dir);
+    if (!stored.versions.some((v) => v.name === 'Guitar+' || v.name === 'Audio only')) {
+      const notes = await detectedNotes(dir);
+      if (notes.length && notes.every((n) => n.string === undefined)) {
+        const name = notes.some((n) => n.suggestedString !== undefined) ? 'Guitar+' : 'Audio only';
+        const version = { id: randomUUID().replaceAll('-', '').slice(0, 12), name, createdAt: new Date().toISOString(), noteCount: notes.length, notes };
+        await writeJsonAtomic(path.join(dir, VERSIONS), { ...stored, versions: [...stored.versions, version].slice(-MAX_VERSIONS) });
+      }
+    }
     await writeJsonAtomic(path.join(dir, 'notes.json'), clean);
-    await rm(path.join(dir, ORIGINAL_NOTES), { force: true });
     await writeJsonAtomic(path.join(dir, METRONOME), {
       clicks: [...payload.metronome.clicks],
       accents: [...payload.metronome.accents],

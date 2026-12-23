@@ -87,6 +87,26 @@ describe('readTabFrame', () => {
     expect(frame.highlight).toBeNull();
   });
 
+  it('reads a dark player with dim rules and a tinted bar, and rejects an empty grid', () => {
+    const invert = (img: RgbaImage) => {
+      for (let i = 0; i < img.data.length; i++) {
+        if (i % 4 !== 3) img.data[i] = img.data[i] === 150 ? 34 : 255 - img.data[i];
+      }
+      return img;
+    };
+    const frame = readTabFrame(invert(drawTab(bars, 1)))!;
+    expect(columnsOf(frame)).toEqual(['0:1', '1:5', '2:3', '2:x', '3:0', '3:7', '4:12', '5:3']);
+    expect(frame.highlight?.[0]).toBeCloseTo(frame.bars[1], -1);
+    expect(readTabFrame(invert(drawTab([[], [], []], null)))).toBeNull();
+    const covered = invert(drawTab(bars, null));
+    for (let y = 0; y < covered.height; y++) {
+      covered.data.fill(120, (y * covered.width + 720) * 4, (y + 1) * covered.width * 4);
+    }
+    const partial = readTabFrame(covered)!;
+    expect(partial.staff.right).toBeLessThan(725);
+    expect(partial.highlight).toBeNull();
+  });
+
   it('finds the bar being played', () => {
     const frame = readTabFrame(drawTab(bars, 1))!;
     const [from, to] = frame.highlight!;
@@ -218,4 +238,36 @@ describe('followTab', () => {
   it('finds nothing in a video without a highlighted tab', () => {
     expect(followTab([{ time: 0, frame: null }, { time: 0.5, frame: null }], 6)).toBeNull();
   });
+});
+
+it('keeps a short adjacent measure even if it repeats the same chord', () => {
+  const samples = [];
+  let time = 0;
+  for (const [i, frames] of [8, 8, 3, 8, 8].entries()) {
+    const left = 20 + i * 120;
+    const frame: TabFrame = {
+      staff: { lines: [20, 29, 38, 47, 56, 65], spacing: 9, left: 20, right: 620 },
+      bars: [20, 140, 260, 380, 500, 620],
+      highlight: [left, left + 120],
+      numbers: [{ x: left + 18, line: 2, fret: 3, tied: false }],
+    };
+    for (let k = 0; k < frames; k++, time += 0.5) samples.push({ frame, time });
+  }
+  expect(followTab(samples, 6)?.bars.map((bar) => bar.start)).toEqual([0, 4, 8, 9.5, 13.5]);
+});
+
+it('rejects a tall rest across the middle of a compact tab while keeping an adjacent fret', () => {
+  const width = 400, height = 100;
+  const data = new Uint8ClampedArray(width * height * 4).fill(245);
+  const ink = (x: number, y: number, v: number) => data.fill(v, (y * width + x) * 4, (y * width + x) * 4 + 3);
+  for (let l = 0; l < 6; l++) for (let x = 5; x < 395; x++) ink(x, 20 + 9 * l, 170);
+  for (const [x, y, glyph] of [
+    [90, 34, [' ##  #', '### ##', '##### ', ' ## # ', '    # ', '   #  ', '   #  ', '  ##  ', '  #   ', '  #   ']],
+    [180, 34, ['  # ', ' ## ', '# # ', '  # ', '  # ', '  # ', '  # ', ' ###']],
+  ] as const) {
+    glyph.forEach((row, i) => [...row].forEach((ch, j) => ink(x + j, y + i, ch === '#' ? 10 : 245)));
+  }
+  const frame = readTabFrame({ data, width, height })!;
+  expect(frame.numbers.some((n) => n.x < 140)).toBe(false);
+  expect(frame.numbers.some((n) => n.x > 175 && n.line === 2)).toBe(true);
 });

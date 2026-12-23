@@ -25,7 +25,9 @@ no upload.
   long videos and follow live progress from a compact corner widget.
 - 🛡️ **Filters out non-musical files**: speech, noise and silence are rejected automatically before transcription.
 - 🎧 **Practice**: play it back or along the original recording, see each note on the neck, loop a
-  passage, slow it down, add a count-in, transpose with a capo.
+  bar or mark A and B. Use **Build speed** for a gradual return to full tempo.
+- **Explore the neck in 3D** with Full, Neck and Follow views. Rotate, zoom, flip the instrument,
+  or step through the next notes and chords. The regular 2D view remains available without WebGL.
 - ✏️ **Fix notes by taking them**: drag them on the staff or the tab, change their value, move them
   elsewhere on the neck, and save versions of your edits.
 - 📤 **Export** a PDF to print, or to Guitar Pro, MIDI or alphaTex.
@@ -69,6 +71,20 @@ Keys: `Space` play/pause · `←/→` select note · `↑/↓` a semitone · `Al
   guitars playing chords together are heard as one.
 - **Private**: your audio never leaves your computer. TaBello goes online only when you opt in to
   download its separation model (~110 MB, once) and to check GitHub for new versions (which you can turn off).
+
+## Guitar+ and fret practice
+
+For a six-string guitar in standard tuning without a capo, try **Guitar+ · TabCNN** on Transcribe.
+The bundled model cross-checks strings and notes offline. It takes extra CPU and can miss notes.
+When both results are combined, **Versions → Basic Pitch** recalls the original notes.
+With a confirmed video tab, Versions also keeps the audio-only reading.
+
+In the 3D view, click a fret to hear it. Pause to adjust the preview tone, or select a score note
+and use **Replace selected note** to edit it. **Wireframe** toggles the mesh.
+In **Transcription → Tone**, use **Match tone** to approximate the brightness of a newly
+transcribed recording. Adjust **Treble** and **Drive** to taste. This affects the synth only.
+See the [technology guide and timing measurements in Italian](docs/tecnologie-it.md)
+and [Guitar+ benchmarks](docs/guitar-plus-it.md).
 
 ## Under the hood
 

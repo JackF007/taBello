@@ -18,8 +18,9 @@ export type HandVisionState =
 export function useHandVision(project: Project, stringCount = 6, maxFret = 19): HandVisionState {
   const queryClient = useQueryClient();
   const video = project.sourceAvailable && isVideoFile(project.sourceName);
-  // Re-watch videos whose cached vision came from an older reader version.
-  const watched = project.vision && (project.vision.version >= 4 || !video) ? project.vision : null;
+  // Keep usable v4 scans. Retry empty ones once with the dark-theme reader.
+  const watched = project.vision && (project.vision.version >= 5 ||
+    (project.vision.version === 4 && (project.vision.tab || project.vision.windows.length > 0)) || !video) ? project.vision : null;
   const [state, setState] = useState<HandVisionState>(() =>
     watched ? { state: 'done', vision: watched } : video ? { state: 'watching', progress: 0 } : project.vision ? { state: 'done', vision: project.vision } : { state: 'none' },
   );
@@ -67,7 +68,7 @@ export function useHandVision(project: Project, stringCount = 6, maxFret = 19): 
           state: 'done',
           title: project.title,
           stage: 'Video scan complete',
-          detail: vision.tab ? 'On-screen tab synchronized — click to view' : 'Finger positions applied — click to view',
+          detail: vision.tab ? 'On-screen tab read' : vision.windows.length ? 'Finger positions found' : 'Using the audio transcription',
           percent: 100,
         });
         await requireApi().saveProjectVision(project.id, vision);

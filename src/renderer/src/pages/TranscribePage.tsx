@@ -54,7 +54,7 @@ const SENSITIVITY_HINTS: Record<Sensitivity, string> = {
 const HOME_TOUR: TourStep[] = [
   { target: 'instrument', title: 'Pick your instrument', body: 'Guitar, bass or ukulele: the tab is written for its neck, its tunings and its range.' },
   { target: 'sensitivity', title: 'How much to write', body: 'Strict keeps only the notes TaBello is sure of; Sensitive also catches quiet ones. Balanced suits most recordings.' },
-  { target: 'isolate', title: 'Playing with a band?', body: 'Turn on Isolate to take your instrument out of the mix first. It downloads a model once and takes about as long as the song.' },
+  { target: 'isolate', title: 'Playing with a band?', body: 'Turn on Isolate to take your instrument out of the mix first. The model runs locally after a one-time download. On CPU this can take longer than the song.' },
   { target: 'drop', title: 'Drop a recording', body: 'Audio or video, up to 15 minutes. Everything happens on your computer: nothing is uploaded.' },
   { target: 'samples', title: 'Or try a sample', body: 'Public-domain pieces to see what TaBello writes before using your own recordings.' },
 ];
@@ -62,6 +62,7 @@ const HOME_TOUR: TourStep[] = [
 const TranscribePage = () => {
   const [instrument, setInstrument] = useState<InstrumentId>('guitar');
   const [sensitivity, setSensitivity] = useState<Sensitivity>('normal');
+  const [tabCNN, setTabCNN] = useState(false);
   const [isolate, setIsolate] = useState(false);
   const [source, setSource] = useState<{ name: string; isolate: boolean; video: boolean } | null>(null);
   const [progress, setProgress] = useState<TranscriptionProgress | null>(null);
@@ -215,6 +216,8 @@ const TranscribePage = () => {
           }
         },
       });
+      // Observe an early failure immediately. The await below still handles the original error.
+      void visionTask.promise.catch(() => undefined);
     };
     startVisionRef.current = startVision;
 
@@ -245,24 +248,23 @@ const TranscribePage = () => {
           let usedVideoTab = false;
           if (vision.tab) {
             const loaded = await requireApi().getProject(createdProjectId);
-            const heard = loaded.ok ? loaded.value.notes : [];
-            const evaluation = evaluateVideoTab(vision.tab, heard, inst.tunings);
+            if (!loaded.ok) throw new Error(loaded.error.message);
+            const heard = loaded.value.notes;
+            const evaluation = evaluateVideoTab(vision.tab, heard, inst.tunings, 4, loaded.value.durationSeconds);
             if (evaluation?.preferVideoTab) {
-              usedVideoTab = true;
               const bpm = Math.round((4 * 60) / evaluation.reading.barSeconds);
               const matchPct = Math.round(evaluation.audioMatchRatio * 100);
               pushThought(
                 'compare-tab',
-                `Priority A · On-screen tab confirmed by audio (${matchPct}% pitch match, ${evaluation.reading.count} notes, ${vision.tab.bars.length} bars, ${evaluation.tuning.name}, ~${bpm} BPM) — prioritizing video tab and syncing beats…`,
+                `On-screen tab confirmed by audio (${matchPct}% pitch match, ${evaluation.reading.count} notes, ${vision.tab.bars.length} bars, ${evaluation.tuning.name}, ~${bpm} BPM) — prioritizing video tab and syncing beats…`,
               );
               const applied = await requireApi().applyProjectVideoTab(createdProjectId, {
                 notes: evaluation.reading.notes,
                 metronome: evaluation.reading.clicks,
                 tuningId: evaluation.tuning.id,
               });
-              if (!applied.ok) {
-                console.warn('Could not apply prioritized video tab', applied.error);
-              }
+              usedVideoTab = applied.ok;
+              if (!applied.ok) console.warn('Could not apply prioritized video tab', applied.error);
             } else if (evaluation) {
               const matchPct = Math.round(evaluation.audioMatchRatio * 100);
               pushThought(
@@ -276,10 +278,10 @@ const TranscribePage = () => {
             const highFret = Math.max(...vision.windows.map((w) => w.high));
             pushThought(
               'compare-hand',
-              `Priority B · Fretting hand tracked across ${vision.windows.length} moments (frets ${lowFret}–${highFret}) — prioritizing observed hand positions over audio-only guesses.`,
+              `Fretting hand tracked across ${vision.windows.length} moments (frets ${lowFret}–${highFret}) — prioritizing observed hand positions over audio-only guesses.`,
             );
           } else if (!usedVideoTab) {
-            pushThought('compare-none', 'Priority C · No on-screen tab or clear fretboard view detected — finalizing from audio and playability.');
+            pushThought('compare-none', 'No reliable visual timing or hand position. Using the audio transcription.');
           }
         } catch (visionError) {
           if (visionError instanceof DOMException && visionError.name === 'AbortError') {
@@ -331,7 +333,7 @@ const TranscribePage = () => {
       selected.name,
       useIsolation,
       instrument,
-      () => requireApi().transcribe(selected, { instrument, sensitivity, isolate: useIsolation }),
+      () => requireApi().transcribe(selected, { instrument, sensitivity, tabCNN: instrument === 'guitar' && tabCNN, isolate: useIsolation }),
       selected,
     );
 
@@ -341,7 +343,7 @@ const TranscribePage = () => {
     const withIsolation = sample.band ? !!model?.installed : useIsolation;
     const part = sample.band ? instrument : sample.instrument;
     void run(sample.title, withIsolation, part, () =>
-      requireApi().transcribeSample(sample.id, { instrument: part, sensitivity, isolate: withIsolation }),
+      requireApi().transcribeSample(sample.id, { instrument: part, sensitivity, tabCNN: instrument === 'guitar' && part === 'guitar' && tabCNN, isolate: withIsolation }),
     );
   };
 
@@ -432,6 +434,15 @@ const TranscribePage = () => {
           </div>
           <p className="text-xs text-muted-foreground">{SENSITIVITY_HINTS[sensitivity]}</p>
         </div>
+
+        {instrument === 'guitar' && (
+          <label className="flex items-start gap-3 text-sm cursor-pointer">
+            <input type="checkbox" className="mt-1 accent-fire" checked={tabCNN} disabled={busy} onChange={(e) => setTabCNN(e.target.checked)} />
+            <span>Guitar+ · TabCNN
+              <span className="block text-xs text-muted-foreground">Cross-check notes and strings locally. Standard EADGBE, no capo. Takes longer and can miss quiet notes.</span>
+            </span>
+          </label>
+        )}
 
         <div data-tour="isolate">
           <IsolateControl

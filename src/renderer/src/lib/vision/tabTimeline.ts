@@ -156,7 +156,10 @@ export function followTab(samples: TabSample[], strings: number): VideoTab | nul
       before !== undefined &&
       (containment(notesOf(before.run.columns), notesOf(span.run.columns)) >= 0.6 ||
         similarity(before.run.content, span.run.content) >= 0.5);
-    if (before && contiguous && together <= 1.45 * typical && sameNotes) {
+    // A neighbouring measure on the same page can repeat the chord in
+    // half the time (e.g. 2/4 after 4/4). A shared rule is a real boundary.
+    const adjacent = before && Math.abs(before.run.right - span.run.left) <= 2 && span.run.count >= 2 && before.run.count >= 2;
+    if (before && !adjacent && contiguous && together <= 1.45 * typical && sameNotes) {
       const fuller = span.run.content.size > before.run.content.size ? span.run : before.run;
       joined[joined.length - 1] = { run: { ...fuller, start: before.run.start, count: before.run.count + span.run.count }, end: span.end };
     } else {

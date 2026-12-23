@@ -78,7 +78,7 @@ being played lit up. In the same pass over the video, each frame is read at up t
 in a worker (scaling all line/bar/highlight thresholds with resolution so 360p, 720p and 1080p+ read
 cleanly):
 
-1. **The staff**: six (or four) equally spaced long lines on light paper.
+1. **The staff**: equally spaced long lines matching the string count, on light or dark backgrounds.
 2. **The bar lines**: columns drawn from the top line to the bottom one and no further (a note's
    stem also crosses the staff, but runs on below it).
 3. **The numbers**: what is inked on the staff once its lines are taken out (only where nothing is
@@ -93,7 +93,7 @@ bar repeated in place is split again. During initial analysis, `lib/music/videoT
 on-screen tab against the notes heard in the audio (`evaluateVideoTab`), picks the matching tuning,
 fits the exact tempo across audio-confirmed downbeats, aligns columns monotonically to the played
 audio onsets (handling non-linear engraving spacing), and automatically prioritizes the video's tab
-whenever it agrees with the recording.
+when at least four bars are synchronized, the reading has at least 16 notes and at least 25% of eligible attacks match distinct audio attacks. Older drafts and saved versions keep their edits.
 
 ## 4. Writing (`src/renderer/src/lib/music/`)
 

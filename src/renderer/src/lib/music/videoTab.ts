@@ -78,11 +78,17 @@ function countBeats(seenAt: number[], beatLen: number[], beatsPerBar: number, he
       st.anchor = st.t === null ? null : { p: st.p, t: st.t };
     });
     for (let k = 1; k < seen.length; k++) {
+      const previous = states[k - 1];
+      const ceiling = best?.cost ?? Infinity;
       for (const st of states[k]) {
-        states[k - 1].forEach((prev, i) => {
+        for (let i = 0; i < previous.length; i++) {
+          const prev = previous[i];
           const length = st.p - prev.p;
-          if (length < 1 || length > 2 * beatsPerBar || !Number.isFinite(prev.total)) return;
+          // Counts are ascending and every remaining penalty is non-negative.
+          if (length < 1) break;
+          if (length > 2 * beatsPerBar) continue;
           let cost = prev.total + st.own + (length === beatsPerBar ? 0 : ODD_BAR_COST);
+          if (cost >= st.total || cost >= ceiling) continue;
           const anchor = prev.anchor && st.p - prev.anchor.p <= 3 * beatsPerBar ? prev.anchor : null;
           if (st.t === null) cost += unseen(k, st.p, anchor);
           else if (anchor) {
@@ -94,7 +100,7 @@ function countBeats(seenAt: number[], beatLen: number[], beatsPerBar: number, he
             st.from = i;
             st.anchor = st.t === null ? prev.anchor : { p: st.p, t: st.t };
           }
-        });
+        }
       }
     }
     const last = states[seen.length - 1];
@@ -153,10 +159,48 @@ function mostCommon(values: number[], width: number): number | null {
 }
 
 /**
+ * Dense chord charts often space a note of length d by sqrt(d), splitting
+ * syncopations tied across the beat. Try that engraving only when it accounts
+ * for the whole bar AND several different attacks confirm the proposed grid.
+ * Free timing, sparse melodies and incompatible layouts keep the audio DP.
+ */
+function strumGrid(columns: VideoTabBar['columns'], pitches: number[][], beats: number, start: number, length: number, heard: NoteEvent[]) {
+  const count = columns.length;
+  const slots = beats * 4;
+  if (count < 6 || count > slots || slots > 32 || pitches.filter((p) => p.length > 1).length < count / 2) return null;
+  const gaps = columns.map((c, i) => (columns[i + 1]?.at ?? 1) - c.at);
+  const unit = [...gaps].sort((a, b) => a - b)[Math.floor(count * 0.25)];
+  if (unit <= 0 || Math.max(...gaps) < 1.6 * unit) return null;
+  const times: number[] = [];
+  let slot = 0;
+  let confirmed = 0;
+  const tolerance = Math.min(0.09, 0.38 * length / slots);
+  for (let i = 0; i < count; i++) {
+    const time = start + length * slot / slots;
+    times.push(time);
+    if (i > 0 && heard.some((n) => Math.abs(n.start - time) <= tolerance && pitches[i].includes(n.pitch))) confirmed++;
+    const remaining = 4 - slot % 4;
+    let best = 0;
+    let error = Infinity;
+    for (let d = 1; d <= slots - slot - (count - i - 1); d++) {
+      const width = remaining < 4 && d > remaining ? Math.sqrt(remaining) + Math.sqrt(d - remaining) : Math.sqrt(d);
+      const cost = Math.abs(gaps[i] / unit - width);
+      if (cost < error) {
+        best = d;
+        error = cost;
+      }
+    }
+    if (!best || error > 0.28) return null;
+    slot += best;
+  }
+  return slot === slots && confirmed >= Math.ceil(count * 0.4) ? { times, tolerance } : null;
+}
+
+/**
  * The notes of `tab` for an instrument tuned to `tuning` (low string first), timed by the notes
  * heard in the recording. Null when the tab is for another number of strings.
  */
-export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: number[], beatsPerBar = 4): TabNotes | null {
+export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: number[], beatsPerBar = 4, duration = Infinity): TabNotes | null {
   if (tab.strings !== tuning.length || tab.bars.length === 0) return null;
   const byStart = [...heard].sort((a, b) => a.start - b.start);
   const near = (from: number, to: number) => {
@@ -369,6 +413,7 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     string: number;
     velocity: number;
     tied: boolean;
+    expression?: Pick<NoteEvent, 'attack' | 'onset' | 'bend' | 'release' | 'slideIn' | 'slideOut' | 'vibrato'>;
   }
   const placed: Placed[] = [];
   tab.bars.forEach((bar, b) => {
@@ -385,13 +430,23 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
       else clusters.push({ time: n.start, notes: [n] });
     }
 
+    // A printed time signature can push an opening chord far to the
+    // right, especially in a short measure. Confirm it against the attack
+    // near beat one before treating that whitespace as a leading rest.
+    const firstPitches = pitchesOf(columns[0]);
+    const openingChord = columns[0].at <= 0.35 && firstPitches.length >= 3 &&
+      clusters.some((c) => Math.abs(c.time - starts[b]) <= 0.15 && c.notes.some((n) => firstPitches.includes(n.pitch)));
+    const onBeat = columns[0].at <= DOWNBEAT_AT || openingChord;
+    const leftMargin = onBeat ? columns[0].at : margin;
+
     // Monotonic DP alignment between the bar's tab columns and the heard audio onset clusters.
     // Engraved tabs compress long notes horizontally relative to short notes, so searching over the
     // whole bar in monotonic order aligns both half-note holds and dense 16th-note runs cleanly.
     const M = columns.length;
     const K = clusters.length;
-    const visTimes = columns.map((c) => starts[b] + timeIn(c.at) * length);
     const colPitches = columns.map((c) => pitchesOf(c));
+    const grid = onBeat ? strumGrid(columns, colPitches, beatsIn[b], starts[b], length, barHeard) : null;
+    const visTimes = grid?.times ?? columns.map((c) => starts[b] + timeIn(c.at) * length);
     const maxDist = Math.max(0.35, 0.35 * length);
     const downbeatTol = Math.min(0.15, 0.25 * beat);
     const minGap = Math.max(0.03, 0.015 * length);
@@ -399,8 +454,9 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     // Match score for pairing column i with audio cluster j (-Infinity when incompatible).
     const matchScore: number[][] = Array.from({ length: M }, (_, i) => {
       const pitches = colPitches[i];
-      const isDownbeat = i === 0 && columns[0].at <= DOWNBEAT_AT;
+      const isDownbeat = i === 0 && onBeat;
       return clusters.map((cluster) => {
+        if (grid && Math.abs(cluster.time - visTimes[i]) > grid.tolerance) return -Infinity;
         if (isDownbeat && Math.abs(cluster.time - starts[b]) > downbeatTol) return -Infinity;
         if (!isDownbeat && Math.abs(cluster.time - visTimes[i]) > maxDist) return -Infinity;
         let exact = 0;
@@ -423,6 +479,9 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     const bestEnd: number[][] = Array.from({ length: M }, () => new Array<number>(K).fill(-Infinity));
     const prevCol: number[][] = Array.from({ length: M }, () => new Array<number>(K).fill(-1));
     const prevClu: number[][] = Array.from({ length: M }, () => new Array<number>(K).fill(-1));
+    // Retain the chronological order of viable predecessors, skipping impossible
+    // pairs entirely (especially sparse after confirming a strumming grid).
+    const viable: number[][] = Array.from({ length: M }, () => []);
     let bestTotal = 0;
     let bestPair: [number, number] | null = null;
     for (let i = 0; i < M; i++) {
@@ -430,7 +489,7 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
         const s = matchScore[i][j];
         if (!Number.isFinite(s)) continue;
         // Do not let a non-downbeat column grab an onset way closer to barStart than its visual position.
-        if (i > 0 || columns[0].at > DOWNBEAT_AT) {
+        if (i > 0 || !onBeat) {
           const visFromStart = visTimes[i] - starts[b];
           if (visFromStart > 0.25 && clusters[j].time - starts[b] < 0.45 * visFromStart) continue;
         }
@@ -445,10 +504,10 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
           const needGap = Math.max(minGap * (i - pi), 0.45 * visDt);
           const maxStretch = visAtGap < 0.22 ? 1.85 : 2.6;
           const maxGap = Math.max(0.35, maxStretch * visDt);
-          for (let pj = 0; pj < j; pj++) {
-            if (!Number.isFinite(bestEnd[pi][pj])) continue;
+          for (const pj of viable[pi]) {
             const actualDt = clusters[j].time - clusters[pj].time;
-            if (actualDt < needGap || actualDt > maxGap) continue;
+            if (actualDt < needGap) break;
+            if (actualDt > maxGap) continue;
             const ratioPenalty = visDt > 0.15 ? 0.25 * Math.abs(Math.log(actualDt / visDt)) : 0;
             const cand = bestEnd[pi][pj] + s - ratioPenalty;
             if (cand > bestVal) {
@@ -458,6 +517,7 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
             }
           }
         }
+        viable[i].push(j);
         bestEnd[i][j] = bestVal;
         prevCol[i][j] = bp;
         prevClu[i][j] = bj;
@@ -478,19 +538,19 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     }
 
     const barAnchors: { at: number; time: number }[] = [];
-    // A downbeat column (at <= DOWNBEAT_AT) belongs on beat 1 of its bar: keep it within ±0.35 of
+    // A downbeat column belongs on beat 1 of its bar: keep it within ±0.35 of
     // a 16th slot of `starts[b]` so slight human rubato never pushes beat 1 onto slot 1 or -1.
     const downbeatCap = (length / (beatsPerBar * 4)) * 0.35;
     const clampDownbeat = (t: number) => Math.max(starts[b] - downbeatCap, Math.min(starts[b] + downbeatCap, t));
-    if (matchedCluster[0] >= 0 && columns[0].at <= DOWNBEAT_AT) {
+    if (matchedCluster[0] >= 0 && onBeat) {
       barAnchors.push({ at: columns[0].at, time: clampDownbeat(clusters[matchedCluster[0]].time) });
     } else {
-      barAnchors.push({ at: margin, time: starts[b] });
+      barAnchors.push({ at: leftMargin, time: starts[b] });
     }
     columns.forEach((column, i) => {
       const cj = matchedCluster[i];
       if (cj < 0) return;
-      if (i === 0 && columns[0].at <= DOWNBEAT_AT) return;
+      if (i === 0 && onBeat) return;
       const t = clusters[cj].time;
       if (t > barAnchors[barAnchors.length - 1].time + 0.02 && t < ends[b] - 0.02) {
         barAnchors.push({ at: column.at, time: t });
@@ -507,24 +567,33 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     columns.forEach((column, i) => {
       const cj = matchedCluster[i];
       const cluster = cj >= 0 ? clusters[cj] : null;
-      const rawStart = cluster ? cluster.time : timeOf(column.at);
-      const start = Math.max(0, i === 0 && columns[0].at <= DOWNBEAT_AT ? clampDownbeat(rawStart) : rawStart);
+      const rawStart = cluster?.time ?? grid?.times[i] ?? timeOf(column.at);
+      const start = Math.max(0, i === 0 && onBeat ? clampDownbeat(rawStart) : rawStart);
       const pitches = colPitches[i];
-      const matchedNote = cluster
-        ? (cluster.notes.find((n) => pitches.includes(n.pitch)) ??
-          cluster.notes.find((n) => pitches.some((p) => Math.abs(n.pitch - p) === 12)) ??
-          cluster.notes[0])
-        : null;
+      const available = cluster?.notes.filter((n) => Math.abs(n.start - start) <= 0.08) ?? [];
+      const velocity = available.find((n) => pitches.includes(n.pitch))?.velocity ?? 0.7;
       for (const n of column.notes) {
         if (n.fret === null) continue;
         const string = tuning.length - 1 - n.line;
-        placed.push({ start, pitch: tuning[string] + n.fret, string, velocity: matchedNote?.velocity ?? 0.7, tied: n.tied });
+        const pitch = tuning[string] + n.fret;
+        // An octave match can time a column but cannot identify which string bent.
+        // Leave unisons ambiguous, and never import the audio model's fingering.
+        const match = pitches.indexOf(pitch) === pitches.lastIndexOf(pitch) ? available.find((a) => a.pitch === pitch) : undefined;
+        const placedNote: Placed = { start, pitch, string, velocity: match?.velocity ?? velocity, tied: n.tied };
+        if (match) {
+          const { attack, onset, bend, release, slideIn, slideOut, vibrato } = match;
+          placedNote.expression = n.fret === 0 ? { attack, onset } : { attack, onset, bend, release, slideIn, slideOut, vibrato };
+        }
+        placed.push(placedNote);
       }
     });
   });
   placed.sort((a, b) => a.start - b.start || a.string - b.string);
   const first = Math.max(0, starts[0]);
-  const last = Math.max(first + 0.05, ends[ends.length - 1]);
+  // The final on-screen bar can be a partial bar at a cut. Keep the tempo
+  // inferred from complete bars, but never project the score past the file.
+  const last = Math.min(duration, Math.max(first + 0.05, ends[ends.length - 1]));
+  if (last <= first) return null;
 
   // Each note rings until the next one on its string (at least one full bar so slow whole notes are
   // never cut short into rests); a tied number only holds the note before.
@@ -532,15 +601,16 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
   const notes: NoteEvent[] = [];
   const ringing = new Map<number, NoteEvent>();
   for (const p of placed) {
+    if (p.start >= last - 0.001) continue;
     const before = ringing.get(p.string);
     if (before) before.duration = Math.max(0.05, Math.min(maxRing, p.start - before.start));
     if (p.tied && before && before.pitch === p.pitch) continue;
-    const note: NoteEvent = { start: Math.max(0, Number(p.start.toFixed(3))), duration: 0, pitch: p.pitch, velocity: p.velocity, string: p.string };
+    const note: NoteEvent = { start: Math.max(0, Number(p.start.toFixed(3))), duration: 0, pitch: p.pitch, velocity: p.velocity, string: p.string, ...p.expression };
     notes.push(note);
     ringing.set(p.string, note);
   }
   for (const note of ringing.values()) note.duration = Math.max(0.05, Math.min(maxRing, last - note.start));
-  for (const note of notes) note.duration = Number(note.duration.toFixed(3));
+  for (const note of notes) note.duration = Math.min(last - note.start, Number(note.duration.toFixed(3)));
   const outside = heard.filter((n) => n.start < first - 0.35 || n.start > last + 0.35);
 
   // The beats, as a metronome would give them: `beatsPerBar` to each bar of the tab, the first one
@@ -557,6 +627,7 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     const step = (safeTo - safeFrom) / (count * beatsPerBar);
     for (let k = 0; k < count * beatsPerBar; k++) {
       const time = Math.max(0, Number((safeFrom + k * step).toFixed(3)));
+      if (time >= duration) break;
       clicks.push(time);
       if (k % beatsPerBar === 0) accents.push(time);
     }
@@ -583,26 +654,67 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
   };
 }
 
-/**
- * The tuning the tab is written for, among the instrument's (low string first): the one whose
- * pitches match the notes heard most often around where the tab puts them.
- */
+/** Index attacks by pitch once. A sustained note may confirm just one written
+ * attack, even in a fast succession of identical notes. Exact pitches get first
+ * choice, followed by octave errors only in the final cross-check. */
+function indexAttacks(heard: NoteEvent[]) {
+  const index = new Map<number, number[]>();
+  for (const note of heard) {
+    const times = index.get(note.pitch) ?? [];
+    times.push(note.start);
+    index.set(note.pitch, times);
+  }
+  for (const times of index.values()) times.sort((a, b) => a - b);
+  return index;
+}
+
+function compareAttacks(tab: VideoTab, strings: number[], index: Map<number, number[]>, tolerance: number, octaves = false) {
+  const candidates: { distance: number; attack: number; pitch: number; written: number; exact: boolean }[] = [];
+  let total = 0;
+  for (const bar of tab.bars) {
+    for (const column of bar.columns) {
+      const time = bar.start + column.at * (bar.end - bar.start);
+      for (const n of column.notes) {
+        if (n.fret === null || n.tied) continue;
+        const expected = strings[strings.length - 1 - n.line] + n.fret;
+        for (const pitch of octaves ? [expected, expected - 12, expected + 12] : [expected]) {
+          const times = index.get(pitch);
+          if (!times) continue;
+          let lo = 0;
+          let hi = times.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (times[mid] < time - tolerance) lo = mid + 1;
+            else hi = mid;
+          }
+          for (let k = lo; k < times.length && times[k] <= time + tolerance; k++) {
+            candidates.push({ distance: Math.abs(times[k] - time), attack: k, pitch, written: total, exact: pitch === expected });
+          }
+        }
+        total++;
+      }
+    }
+  }
+  candidates.sort((a, b) => Number(b.exact) - Number(a.exact) || a.distance - b.distance);
+  const used = new Set<string>();
+  const confirmed = new Set<number>();
+  for (const c of candidates) {
+    const key = c.pitch + ':' + c.attack;
+    if (used.has(key) || confirmed.has(c.written)) continue;
+    used.add(key);
+    confirmed.add(c.written);
+  }
+  return { matched: confirmed.size, total };
+}
+
+/** The tuning whose pitches match the most distinct attacks near the written notes. */
 export function tabTuning<T extends { strings: number[] }>(tab: VideoTab, heard: NoteEvent[], tunings: T[]): T | null {
+  const index = indexAttacks(heard);
   let best: { tuning: T; matches: number } | null = null;
   for (const tuning of tunings) {
     if (tuning.strings.length !== tab.strings) continue;
-    let matches = 0;
-    for (const bar of tab.bars) {
-      for (const column of bar.columns) {
-        const time = bar.start + column.at * (bar.end - bar.start);
-        for (const n of column.notes) {
-          if (n.fret === null || n.tied) continue;
-          const pitch = tuning.strings[tuning.strings.length - 1 - n.line] + n.fret;
-          if (heard.some((h) => h.pitch === pitch && Math.abs(h.start - time) < 0.35)) matches++;
-        }
-      }
-    }
-    if (!best || matches > best.matches) best = { tuning, matches };
+    const { matched } = compareAttacks(tab, tuning.strings, index, 0.35);
+    if (!best || matched > best.matches) best = { tuning, matches: matched };
   }
   return best?.tuning ?? null;
 }
@@ -633,28 +745,15 @@ export function evaluateVideoTab<T extends { strings: number[] }>(
   heard: NoteEvent[],
   tunings: T[],
   beatsPerBar = 4,
+  duration = Infinity,
 ): VideoTabEvaluation<T> | null {
   const tuning = tabTuning(tab, heard, tunings);
   if (!tuning) return null;
-  const reading = notesFromVideoTab(tab, heard, tuning.strings, beatsPerBar);
+  const reading = notesFromVideoTab(tab, heard, tuning.strings, beatsPerBar, duration);
   if (!reading) return null;
 
-  let total = 0;
-  let matched = 0;
-  for (const bar of tab.bars) {
-    for (const column of bar.columns) {
-      const time = bar.start + column.at * (bar.end - bar.start);
-      for (const n of column.notes) {
-        if (n.fret === null || n.tied) continue;
-        total++;
-        const pitch = tuning.strings[tuning.strings.length - 1 - n.line] + n.fret;
-        if (heard.some((h) => (h.pitch === pitch || Math.abs(h.pitch - pitch) === 12) && Math.abs(h.start - time) <= 0.4)) {
-          matched++;
-        }
-      }
-    }
-  }
+  const { matched, total } = compareAttacks(tab, tuning.strings, indexAttacks(heard), 0.4, true);
   const audioMatchRatio = total > 0 ? matched / total : 0;
-  const preferVideoTab = reading.count >= MIN_VIDEO_TAB_NOTES && (heard.length === 0 || audioMatchRatio >= MIN_AUDIO_MATCH_RATIO);
+  const preferVideoTab = reading.count >= MIN_VIDEO_TAB_NOTES && audioMatchRatio >= MIN_AUDIO_MATCH_RATIO;
   return { preferVideoTab, audioMatchRatio, tuning, reading };
 }

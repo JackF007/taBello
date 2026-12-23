@@ -119,6 +119,8 @@ export interface NoteEvent {
   velocity: number;
   /** String chosen by the user while editing (index in the tuning's physical order); a hint for fingering. */
   string?: number;
+  /** Soft TabCNN evidence for six-string standard tuning without a capo. */
+  suggestedString?: number;
   // How the note was played, from the pitch contours and the audio (absent in older projects).
   /** Onset strength, 0..1: low for notes that were not picked (hammer-ons, pull-offs, slides). */
   attack?: number;
@@ -160,6 +162,7 @@ export const SENSITIVITIES: Sensitivity[] = ['low', 'normal', 'high'];
 export interface TranscriptionRequest {
   instrument: InstrumentId;
   sensitivity: Sensitivity;
+  tabCNN?: boolean;
   /** Isolate the instrument from the mix first (needs the separation model). */
   isolate?: boolean;
 }
@@ -251,8 +254,8 @@ export interface HandWindow {
 
 /** What watching a video's fretting hand found (close-ups of the neck only). */
 export interface HandVision {
-  /** 4: resolution-independent tab reader (720p/1080p+); 3: improved tab/neck; 2: initial tab; 1: hand only. */
-  version: 1 | 2 | 3 | 4;
+  /** 5: dark tab support and expiring neck cache; 4: resolution-independent tab reader; 3: improved tab/neck; 2: initial tab; 1: hand only. */
+  version: 1 | 2 | 3 | 4 | 5;
   windows: HandWindow[];
   /** Frames looked at, and those showing the neck close enough to read. */
   frames: number;
@@ -284,6 +287,7 @@ export interface VideoTab {
 }
 
 export interface ProjectSummary {
+  tone?: import('./tone').ToneProfile;
   id: string;
   title: string;
   createdAt: string;

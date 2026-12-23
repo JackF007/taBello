@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { NoteEvent, Sensitivity } from '../../src/shared/ipc';
 import { INSTRUMENTS } from '../../src/shared/instruments';
 import { decodeAudio, detectNotes, type ModelAssets } from '../../src/main/transcription/pipeline';
+import { detectGuitarNotes, type TabAssets } from '../../src/main/transcription/tabcnn';
 import { arrange } from '../../src/renderer/src/lib/music/arrange';
 import { chordLabels } from '../../src/renderer/src/lib/music/export';
 import { estimateTempo } from '../../src/renderer/src/lib/music/theory';
@@ -56,15 +57,17 @@ export async function benchmarkTrack(options: {
   ffmpegPath: string;
   assets: ModelAssets;
   sensitivity?: Sensitivity;
+  tabCNN?: TabAssets;
 }): Promise<TrackResult> {
   const { notes: reference, chords } = parseJams(JSON.parse(await readFile(options.jamsPath, 'utf8')));
   const audio = await decodeAudio(options.ffmpegPath, options.audioPath);
-  const detected = await detectNotes(audio, {
+  const detection = {
     assets: options.assets,
     minHz: guitar.minHz,
     maxHz: guitar.maxHz,
     sensitivity: options.sensitivity,
-  });
+  };
+  const detected = options.tabCNN ? (await detectGuitarNotes(audio, detection, options.tabCNN)).notes : await detectNotes(audio, detection);
   return scoreTrack(path.basename(options.jamsPath, '.jams'), reference, chords, detected);
 }
 

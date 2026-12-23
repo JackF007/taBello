@@ -1,3 +1,4 @@
+import { memory } from '@tensorflow/tfjs-core';
 import ffmpegPath from 'ffmpeg-static';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -56,6 +57,15 @@ describe('decodeAudio', () => {
 });
 
 describe('detectNotes', () => {
+  it('releases per-window tensors between transcriptions', async () => {
+    const audio = await decodeAudio(ffmpegPath!, wavPath);
+    const options = { assets, minHz: 70, maxHz: 1400 };
+    const first = await detectNotes(audio, options);
+    const tensors = memory().numTensors;
+    expect(await detectNotes(audio, options)).toEqual(first);
+    expect(memory().numTensors).toBe(tensors);
+  });
+
   it('transcribes a synthesized arpeggio', async () => {
     const audio = await decodeAudio(ffmpegPath!, wavPath);
     const { minHz, maxHz } = INSTRUMENTS.guitar;
