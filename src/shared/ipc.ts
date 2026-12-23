@@ -287,6 +287,7 @@ export interface VideoTab {
 }
 
 export interface ProjectSummary {
+  tone?: import('./tone').ToneProfile;
   id: string;
   title: string;
   createdAt: string;

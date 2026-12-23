@@ -1363,6 +1363,7 @@ const ProjectEditor = ({ project }: { project: Project }) => {
         />
       ) : (
       <ScoreView
+        toneProfile={project.tone}
         tex={tex}
         // The recording cannot follow a transposed part (or an unplayable codec).
         media={transpose || mediaError ? null : media}

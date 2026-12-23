@@ -81,7 +81,10 @@ With a confirmed video tab, Versions also keeps the audio-only reading.
 
 In the 3D view, click a fret to hear it. Pause to adjust the preview tone, or select a score note
 and use **Replace selected note** to edit it. **Wireframe** toggles the mesh.
-See the [measurements and limitations in Italian](docs/guitar-plus-it.md).
+In **Transcription → Tone**, use **Match tone** to approximate the brightness of a newly
+transcribed recording. Adjust **Treble** and **Drive** to taste. This affects the synth only.
+See the [technology guide and timing measurements in Italian](docs/tecnologie-it.md)
+and [Guitar+ benchmarks](docs/guitar-plus-it.md).
 
 ## Under the hood
 

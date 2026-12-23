@@ -505,6 +505,20 @@ test('transcribes a bundled sample', async () => {
   await page.getByRole('button', { name: 'Try Greensleeves' }).click();
   await page.waitForURL(/#\/project\//, { timeout: 60_000 });
   await expect(page.getByRole('heading', { name: 'Greensleeves' })).toBeVisible();
+  const tone = page.getByRole('button', { name: 'Tone', exact: true });
+  await tone.click();
+  const matchTone = page.getByRole('button', { name: 'Match tone' });
+  await expect(matchTone).toBeEnabled();
+  await matchTone.click();
+  await expect(matchTone).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('slider', { name: 'Drive' }).press('ArrowRight');
+  await page.getByRole('button', { name: 'Play' }).click();
+  await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('button', { name: 'Reset tone' }).click();
+  await expect(matchTone).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('slider', { name: 'Drive' })).toHaveValue('0');
+  await tone.click();
   // The menu music gives way to the song.
   await expect(page.locator('html')).toHaveAttribute('data-music', 'stopped');
   await expect(page.locator('#meter')).toContainText('3/4');

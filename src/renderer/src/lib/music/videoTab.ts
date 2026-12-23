@@ -78,11 +78,17 @@ function countBeats(seenAt: number[], beatLen: number[], beatsPerBar: number, he
       st.anchor = st.t === null ? null : { p: st.p, t: st.t };
     });
     for (let k = 1; k < seen.length; k++) {
+      const previous = states[k - 1];
+      const ceiling = best?.cost ?? Infinity;
       for (const st of states[k]) {
-        states[k - 1].forEach((prev, i) => {
+        for (let i = 0; i < previous.length; i++) {
+          const prev = previous[i];
           const length = st.p - prev.p;
-          if (length < 1 || length > 2 * beatsPerBar || !Number.isFinite(prev.total)) return;
+          // Counts are ascending and every remaining penalty is non-negative.
+          if (length < 1) break;
+          if (length > 2 * beatsPerBar) continue;
           let cost = prev.total + st.own + (length === beatsPerBar ? 0 : ODD_BAR_COST);
+          if (cost >= st.total || cost >= ceiling) continue;
           const anchor = prev.anchor && st.p - prev.anchor.p <= 3 * beatsPerBar ? prev.anchor : null;
           if (st.t === null) cost += unseen(k, st.p, anchor);
           else if (anchor) {
@@ -94,7 +100,7 @@ function countBeats(seenAt: number[], beatLen: number[], beatsPerBar: number, he
             st.from = i;
             st.anchor = st.t === null ? prev.anchor : { p: st.p, t: st.t };
           }
-        });
+        }
       }
     }
     const last = states[seen.length - 1];
@@ -150,6 +156,44 @@ function mostCommon(values: number[], width: number): number | null {
     if (hi - lo > best.count) best = { count: hi - lo, at: (sorted[lo] + sorted[hi - 1]) / 2 };
   }
   return best.at;
+}
+
+/**
+ * Dense chord charts often space a note of length d by sqrt(d), splitting
+ * syncopations tied across the beat. Try that engraving only when it accounts
+ * for the whole bar AND several different attacks confirm the proposed grid.
+ * Free timing, sparse melodies and incompatible layouts keep the audio DP.
+ */
+function strumGrid(columns: VideoTabBar['columns'], pitches: number[][], beats: number, start: number, length: number, heard: NoteEvent[]) {
+  const count = columns.length;
+  const slots = beats * 4;
+  if (count < 6 || count > slots || slots > 32 || pitches.filter((p) => p.length > 1).length < count / 2) return null;
+  const gaps = columns.map((c, i) => (columns[i + 1]?.at ?? 1) - c.at);
+  const unit = [...gaps].sort((a, b) => a - b)[Math.floor(count * 0.25)];
+  if (unit <= 0 || Math.max(...gaps) < 1.6 * unit) return null;
+  const times: number[] = [];
+  let slot = 0;
+  let confirmed = 0;
+  const tolerance = Math.min(0.09, 0.38 * length / slots);
+  for (let i = 0; i < count; i++) {
+    const time = start + length * slot / slots;
+    times.push(time);
+    if (i > 0 && heard.some((n) => Math.abs(n.start - time) <= tolerance && pitches[i].includes(n.pitch))) confirmed++;
+    const remaining = 4 - slot % 4;
+    let best = 0;
+    let error = Infinity;
+    for (let d = 1; d <= slots - slot - (count - i - 1); d++) {
+      const width = remaining < 4 && d > remaining ? Math.sqrt(remaining) + Math.sqrt(d - remaining) : Math.sqrt(d);
+      const cost = Math.abs(gaps[i] / unit - width);
+      if (cost < error) {
+        best = d;
+        error = cost;
+      }
+    }
+    if (!best || error > 0.28) return null;
+    slot += best;
+  }
+  return slot === slots && confirmed >= Math.ceil(count * 0.4) ? { times, tolerance } : null;
 }
 
 /**
@@ -369,6 +413,7 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     string: number;
     velocity: number;
     tied: boolean;
+    expression?: Pick<NoteEvent, 'attack' | 'onset' | 'bend' | 'release' | 'slideIn' | 'slideOut' | 'vibrato'>;
   }
   const placed: Placed[] = [];
   tab.bars.forEach((bar, b) => {
@@ -399,8 +444,9 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     // whole bar in monotonic order aligns both half-note holds and dense 16th-note runs cleanly.
     const M = columns.length;
     const K = clusters.length;
-    const visTimes = columns.map((c) => starts[b] + timeIn(c.at) * length);
     const colPitches = columns.map((c) => pitchesOf(c));
+    const grid = onBeat ? strumGrid(columns, colPitches, beatsIn[b], starts[b], length, barHeard) : null;
+    const visTimes = grid?.times ?? columns.map((c) => starts[b] + timeIn(c.at) * length);
     const maxDist = Math.max(0.35, 0.35 * length);
     const downbeatTol = Math.min(0.15, 0.25 * beat);
     const minGap = Math.max(0.03, 0.015 * length);
@@ -410,6 +456,7 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
       const pitches = colPitches[i];
       const isDownbeat = i === 0 && onBeat;
       return clusters.map((cluster) => {
+        if (grid && Math.abs(cluster.time - visTimes[i]) > grid.tolerance) return -Infinity;
         if (isDownbeat && Math.abs(cluster.time - starts[b]) > downbeatTol) return -Infinity;
         if (!isDownbeat && Math.abs(cluster.time - visTimes[i]) > maxDist) return -Infinity;
         let exact = 0;
@@ -432,6 +479,9 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     const bestEnd: number[][] = Array.from({ length: M }, () => new Array<number>(K).fill(-Infinity));
     const prevCol: number[][] = Array.from({ length: M }, () => new Array<number>(K).fill(-1));
     const prevClu: number[][] = Array.from({ length: M }, () => new Array<number>(K).fill(-1));
+    // Retain the chronological order of viable predecessors, skipping impossible
+    // pairs entirely (especially sparse after confirming a strumming grid).
+    const viable: number[][] = Array.from({ length: M }, () => []);
     let bestTotal = 0;
     let bestPair: [number, number] | null = null;
     for (let i = 0; i < M; i++) {
@@ -454,10 +504,10 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
           const needGap = Math.max(minGap * (i - pi), 0.45 * visDt);
           const maxStretch = visAtGap < 0.22 ? 1.85 : 2.6;
           const maxGap = Math.max(0.35, maxStretch * visDt);
-          for (let pj = 0; pj < j; pj++) {
-            if (!Number.isFinite(bestEnd[pi][pj])) continue;
+          for (const pj of viable[pi]) {
             const actualDt = clusters[j].time - clusters[pj].time;
-            if (actualDt < needGap || actualDt > maxGap) continue;
+            if (actualDt < needGap) break;
+            if (actualDt > maxGap) continue;
             const ratioPenalty = visDt > 0.15 ? 0.25 * Math.abs(Math.log(actualDt / visDt)) : 0;
             const cand = bestEnd[pi][pj] + s - ratioPenalty;
             if (cand > bestVal) {
@@ -467,6 +517,7 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
             }
           }
         }
+        viable[i].push(j);
         bestEnd[i][j] = bestVal;
         prevCol[i][j] = bp;
         prevClu[i][j] = bj;
@@ -516,18 +567,24 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     columns.forEach((column, i) => {
       const cj = matchedCluster[i];
       const cluster = cj >= 0 ? clusters[cj] : null;
-      const rawStart = cluster ? cluster.time : timeOf(column.at);
+      const rawStart = cluster?.time ?? grid?.times[i] ?? timeOf(column.at);
       const start = Math.max(0, i === 0 && onBeat ? clampDownbeat(rawStart) : rawStart);
       const pitches = colPitches[i];
-      const matchedNote = cluster
-        ? (cluster.notes.find((n) => pitches.includes(n.pitch)) ??
-          cluster.notes.find((n) => pitches.some((p) => Math.abs(n.pitch - p) === 12)) ??
-          cluster.notes[0])
-        : null;
+      const available = cluster?.notes.filter((n) => Math.abs(n.start - start) <= 0.08) ?? [];
+      const velocity = available.find((n) => pitches.includes(n.pitch))?.velocity ?? 0.7;
       for (const n of column.notes) {
         if (n.fret === null) continue;
         const string = tuning.length - 1 - n.line;
-        placed.push({ start, pitch: tuning[string] + n.fret, string, velocity: matchedNote?.velocity ?? 0.7, tied: n.tied });
+        const pitch = tuning[string] + n.fret;
+        // An octave match can time a column but cannot identify which string bent.
+        // Leave unisons ambiguous, and never import the audio model's fingering.
+        const match = pitches.indexOf(pitch) === pitches.lastIndexOf(pitch) ? available.find((a) => a.pitch === pitch) : undefined;
+        const placedNote: Placed = { start, pitch, string, velocity: match?.velocity ?? velocity, tied: n.tied };
+        if (match) {
+          const { attack, onset, bend, release, slideIn, slideOut, vibrato } = match;
+          placedNote.expression = n.fret === 0 ? { attack, onset } : { attack, onset, bend, release, slideIn, slideOut, vibrato };
+        }
+        placed.push(placedNote);
       }
     });
   });
@@ -548,7 +605,7 @@ export function notesFromVideoTab(tab: VideoTab, heard: NoteEvent[], tuning: num
     const before = ringing.get(p.string);
     if (before) before.duration = Math.max(0.05, Math.min(maxRing, p.start - before.start));
     if (p.tied && before && before.pitch === p.pitch) continue;
-    const note: NoteEvent = { start: Math.max(0, Number(p.start.toFixed(3))), duration: 0, pitch: p.pitch, velocity: p.velocity, string: p.string };
+    const note: NoteEvent = { start: Math.max(0, Number(p.start.toFixed(3))), duration: 0, pitch: p.pitch, velocity: p.velocity, string: p.string, ...p.expression };
     notes.push(note);
     ringing.set(p.string, note);
   }

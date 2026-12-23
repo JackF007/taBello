@@ -53,6 +53,37 @@ describe('notesFromVideoTab', () => {
     expect(result.notes.filter((n) => n.string === undefined)).toHaveLength(1);
   });
 
+  it('carries expression and velocity only from the corresponding heard pitch of a chord', () => {
+    const played = heard.map((n) => {
+      if (n.pitch === 50) return { ...n, bend: 1 };
+      if (n.pitch === 65) return { ...n, pitch: 77, vibrato: true };
+      if (n.pitch === 60) return { ...n, velocity: 0.52, bend: 2, release: true, suggestedString: 1 };
+      return { ...n, slideIn: -1 };
+    });
+    const chord = notesFromVideoTab(tab, played, STANDARD)!.notes.filter((n) => n.start === 2.27);
+    expect(chord[0].bend).toBeUndefined();
+    expect(chord[1].slideIn).toBe(-1);
+    expect(chord[2]).toMatchObject({ pitch: 60, string: 4, velocity: 0.52, bend: 2, release: true });
+    expect(chord[2].suggestedString).toBeUndefined();
+    expect(chord[3].vibrato).toBeUndefined();
+  });
+
+  it('recovers the missing stroke of a dense engraved rhythm only with audio support', () => {
+    const pattern = [4, 2, 1, 1, 4, 2, 1, 1];
+    const widths = pattern.map(Math.sqrt);
+    const unit = 0.9 / widths.reduce((a, b) => a + b);
+    const columns = widths.map((_, i) => ({
+      at: 0.1 + unit * widths.slice(0, i).reduce((a, b) => a + b, 0),
+      notes: [{ line: 0, fret: 1, tied: false }, { line: 1, fret: 1, tied: false }],
+    }));
+    const chart: VideoTab = { ...tab, bars: [{ start: 0, end: 4, columns }] };
+    const times = [0, 1, 1.5, 1.75, 2, 3, 3.5, 3.75];
+    const attacks = times.filter((t) => t !== 1).map((t) => heardNote(t, 65));
+    const read = (audio: NoteEvent[]) => notesFromVideoTab(chart, audio, STANDARD)!.notes.filter((n) => n.pitch === 65).map((n) => n.start);
+    expect(read(attacks)).toEqual(times);
+    expect(read([])[1]).not.toBe(1);
+  });
+
   it('gives the bars as beats, from their first notes', () => {
     const { clicks, barSeconds } = notesFromVideoTab(tab, heard, STANDARD)!;
     expect(barSeconds).toBe(2);

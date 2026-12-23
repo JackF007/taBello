@@ -13,6 +13,7 @@ const WORKER_PATH = path.join(import.meta.dirname, 'transcriptionWorker.js');
 
 export interface TranscriptionOutput {
   notes: NoteEvent[];
+  tone?: import('../../shared/tone').ToneProfile;
   basicNotes?: NoteEvent[];
   durationSeconds: number;
   metronome?: ClickTrack;
@@ -114,6 +115,7 @@ export function transcribe(
           ok: true,
           value: {
             notes: message.notes,
+            ...(message.tone ? { tone: message.tone } : {}),
             ...(message.basicNotes ? { basicNotes: message.basicNotes } : {}),
             durationSeconds: message.durationSeconds,
             ...(message.metronome ? { metronome: message.metronome } : {}),

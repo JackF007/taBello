@@ -6,6 +6,7 @@ import { MAX_SEPARATION_SECONDS, type ClickTrack } from '../../shared/ipc';
 import { INSTRUMENTS } from '../../shared/instruments';
 import { createHalfRateSink, DEMUCS_SAMPLE_RATE, separateParts, type DemucsSource } from '../separation/demucs';
 import { detectGuitarNotes } from './tabcnn';
+import { estimateTone } from './tone';
 import { splitBowed } from './bowed';
 import { createStemWriter, type StemWriter } from './stems';
 import type { MainToWorkerMessage, WorkerMessage, WorkerRequest } from './messages';
@@ -121,6 +122,7 @@ process.parentPort.on('message', async ({ data: message }: { data: MainToWorkerM
     post({
       type: 'result',
       notes: plucked,
+      tone: data.range ? undefined : estimateTone(audio, SAMPLE_RATE, plucked),
       // Let the player compare or restore the original result without running either net again.
       ...(basicNotes ? { basicNotes: data.splitBowed ? splitBowed(audio, SAMPLE_RATE, basicNotes).plucked : basicNotes } : {}),
       durationSeconds,

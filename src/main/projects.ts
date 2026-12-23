@@ -1,5 +1,6 @@
 // Local project library: one folder per project under <userData>/projects,
 // holding a small meta.json (listed often) and a larger notes.json (loaded on open).
+import { validTone, type ToneProfile } from '../shared/tone';
 import { app } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { access, constants, copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -219,8 +220,8 @@ async function readMeta(dir: string): Promise<StoredMeta | null> {
   try {
     const meta = JSON.parse(await readFile(path.join(dir, 'meta.json'), 'utf8')) as StoredMeta;
     if (meta.schemaVersion !== 1) return null;
-    const { tracks, ...rest } = meta;
-    return { ...rest, settings: normalizeSettings(meta.settings), ...(isValidTracks(tracks) && tracks.length ? { tracks } : {}) };
+    const { tracks, tone, ...rest } = meta;
+    return { ...rest, ...(validTone(tone) ? { tone } : {}), settings: normalizeSettings(meta.settings), ...(isValidTracks(tracks) && tracks.length ? { tracks } : {}) };
   } catch {
     return null;
   }
@@ -366,6 +367,7 @@ export async function createProject(input: {
   durationSeconds: number;
   /** Alternate Basic Pitch result for Guitar+ comparisons. */
   basicNotes?: NoteEvent[];
+  tone?: ToneProfile;
   /** Defaults to the file name. */
   title?: string;
   isolated?: boolean;
@@ -392,6 +394,7 @@ export async function createProject(input: {
     sourcePath: input.sourcePath,
     durationSeconds: input.durationSeconds,
     noteCount: input.notes.length,
+    ...(validTone(input.tone) ? { tone: input.tone } : {}),
     settings: { instrument: input.instrument, tuningId: standardGuitar ? 'standard' : null, tempo: null, capo: standardGuitar ? 0 : null, meter: null, chords: true, techniques: true, tempoMode: 'auto', transpose: 0, part: 'all', videoHand: true },
     ...(input.isolated ? { isolated: true } : {}),
   };

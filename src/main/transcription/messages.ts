@@ -31,6 +31,7 @@ export type WorkerMessage =
   | {
       type: 'result';
       notes: NoteEvent[];
+      tone?: import('../../shared/tone').ToneProfile;
       basicNotes?: NoteEvent[];
       durationSeconds: number;
       metronome?: ClickTrack;

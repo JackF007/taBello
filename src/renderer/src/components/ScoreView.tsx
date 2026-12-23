@@ -1,6 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlphaTabApi, LayoutMode, LogLevel, model, NotationElement, PlayerMode, ScrollMode, synth } from '@coderline/alphatab';
 import { AudioLines, ChevronLeft, ChevronRight, FlipHorizontal2, Guitar, Hourglass, Loader2, Pause, Play, Repeat, RotateCcw, Square, Timer, X, ZoomIn } from 'lucide-react';
+import type { ToneProfile } from '../../../shared/tone';
+import { attachTone, cleanTone } from '@/lib/instrument/tone';
 import { audition } from '@/lib/instrument/audition';
 import Equalizer from '@/components/Equalizer';
 import Fretboard, { type FretboardNote } from '@/components/Fretboard';
@@ -18,9 +20,13 @@ import { isOverlayOpen } from '@/lib/overlay';
 
 import type { InstrumentId } from '../../../shared/instruments';
 
-const Instrument3D = lazy(() => import('./Instrument3D'));
+const loadInstrument = () => import('./Instrument3D');
+const Instrument3D = lazy(loadInstrument);
+// Parse Three.js on intent. The canvas and WebGL context still wait for the click.
+const prepareInstrument = () => { void loadInstrument().catch(() => undefined); };
 
 interface ScoreViewProps {
+  toneProfile?: ToneProfile;
   /** alphaTex source of the score to render. */
   tex: string;
   /** The original recording, to play the score along with it. */
@@ -151,6 +157,7 @@ interface Box {
  * or by following the original recording (cursor in sync, same speed and loop controls).
  */
 const ScoreView = ({
+  toneProfile,
   tex,
   media = null,
   trackMedia = null,
@@ -193,6 +200,10 @@ const ScoreView = ({
   const [full, setFull] = useState(false);
   const [wireframe, setWireframe] = useState(false);
   const [tone, setTone] = useState(0.65);
+  const [showTone, setShowTone] = useState(false);
+  const [sound, setSound] = useState(cleanTone);
+  const soundRef = useRef(sound);
+  soundRef.current = sound;
   const [picked, setPicked] = useState<FretboardNote | null>(null);
   const fretAudio = useRef<AudioContext | null>(null);
   useEffect(() => () => { void fretAudio.current?.close(); }, []);
@@ -425,7 +436,9 @@ const ScoreView = ({
           : { ...prev, currentMs: e.currentTime, endMs: e.endTime },
       );
     });
+    let detachTone: (() => void) | undefined;
     api.playerReady.on(() => {
+      if (!original && !detachTone && api.player) detachTone = attachTone(api.player.output, () => soundRef.current);
       if (original) (api.player!.output as synth.IExternalMediaSynthOutput).handler = createMediaHandler(external, () => offsetRef.current);
       const { metronome: click, countIn: counting, loop: looping, speed: rate } = settingsRef.current;
       api.metronomeVolume = click && !original ? 1 : 0;
@@ -541,6 +554,7 @@ const ScoreView = ({
         };
       }
       cleanups.forEach((cleanup) => cleanup());
+      detachTone?.();
       api.destroy();
       apiRef.current = null;
     };
@@ -1014,6 +1028,12 @@ const ScoreView = ({
               )}
             </ToggleGroup>
           )}
+          {!isOriginal && neck && (
+            <Toggle pressed={showTone} onPressedChange={setShowTone} aria-label="Tone" aria-expanded={showTone}
+              className="h-8 rounded-full border px-3 text-xs" title="Adjust the sound of the transcription">
+              Tone{sound.targetDb !== undefined || sound.trebleDb || sound.drive ? ' •' : ''}
+            </Toggle>
+          )}
           <Select value={speed} onValueChange={changeSpeed}>
             <SelectTrigger className="h-8 w-[72px] rounded-full text-xs px-2.5" aria-label="Playback speed" title="Playback speed">
               <SelectValue />
@@ -1043,6 +1063,28 @@ const ScoreView = ({
           </span>
         )}
       </div>
+
+      {showTone && !isOriginal && neck && (
+        <div role="group" aria-label="Transcription tone" className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b bg-secondary/30 px-3 py-1 text-xs">
+          <Toggle disabled={!toneProfile} pressed={sound.targetDb !== undefined}
+            onPressedChange={(match) => setSound({ ...sound, targetDb: match ? toneProfile?.balanceDb : undefined })}
+            className="h-7 rounded-full border px-3 text-xs data-[state=on]:text-fire"
+            title={toneProfile ? `Approximate the recording’s brightness from ${toneProfile.windows} attacks` : 'Transcribe again with at least three clear attacks to estimate brightness'}>
+            Match tone
+          </Toggle>
+          <label className="flex items-center gap-2">Treble
+            <input type="range" min="-9" max="9" value={sound.trebleDb} className="w-24 accent-fire" aria-label="Treble"
+              onChange={(e) => setSound({ ...sound, trebleDb: Number(e.target.value) })} />
+            <span className="w-10 tabular-nums text-muted-foreground">{sound.trebleDb} dB</span>
+          </label>
+          <label className="flex items-center gap-2">Drive
+            <input type="range" min="0" max="100" value={Math.round(sound.drive * 100)} className="w-24 accent-fire" aria-label="Drive"
+              onChange={(e) => setSound({ ...sound, drive: Number(e.target.value) / 100 })} />
+            <span className="w-9 tabular-nums text-muted-foreground">{Math.round(sound.drive * 100)}%</span>
+          </label>
+          <Button className="ml-auto h-7 text-xs" variant="ghost" onClick={() => setSound(cleanTone)}>Reset tone</Button>
+        </div>
+      )}
 
       {/* Compact playback progress scrubber + bar/time counter */}
       {isPlayerReady && position.endMs > 0 && (
@@ -1114,7 +1156,8 @@ const ScoreView = ({
       {neck && showNeck && (
         <div className="border-b bg-[#0d0c1b] px-3 py-1" data-tour="neck">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Toggle pressed={in3D} onPressedChange={setIn3D} aria-label="3D instrument" title="Orbit a 3D model of this instrument"
+            <Toggle pressed={in3D} onPressedChange={setIn3D} onPointerEnter={prepareInstrument} onFocus={prepareInstrument}
+              aria-label="3D instrument" title="Orbit a 3D model of this instrument"
               className="h-6 shrink-0 rounded-full border px-2.5 text-xs data-[state=on]:border-gh-yellow/40 data-[state=on]:text-gh-yellow">
               3D
             </Toggle>
