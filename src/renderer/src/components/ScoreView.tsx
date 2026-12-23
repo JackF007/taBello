@@ -428,8 +428,34 @@ const ScoreView = ({
         setSpeed(String(rate));
       }
     });
+    // The notes under the cursor, for the neck: a picked note bright, a tied one still ringing.
+    const showBeats = (activeBeats: model.Beat[]) => {
+      if (activeBeats[0]) {
+        setCursorTick(Math.max(...activeBeats.map((b) => b.absolutePlaybackStart)));
+        const barNum = activeBeats[0].voice.bar.index + 1;
+        setPosition((prev) => (prev.currentBar === barNum ? prev : { ...prev, currentBar: barNum }));
+        if (api.playerState === synth.PlayerState.Playing) followLine(api, activeBeats[0]);
+      }
+      const capo = neckRef.current?.capo ?? 0;
+      setPlaying(
+        activeBeats
+          .filter((beat) => beat.voice.bar.staff.index === 0 && beat.voice.bar.staff.track.index === 0)
+          .flatMap((beat) => beat.notes.map((n) => ({ string: n.string - 1, fret: n.fret + capo, ringing: n.isTieDestination }))),
+      );
+    };
+    api.activeBeatsChanged.on(({ activeBeats }) => showBeats(activeBeats));
+    // alphaTab only publishes active beats during playback. While paused, derive
+    // both the displayed notes and the step origin from the same score beat.
+    const showPausedBeat = (tick: number) => {
+      const lookup = api.tickCache?.findBeat(new Set([0]), Math.round(tick));
+      if (lookup) showBeats(lookup.beatLookup.highlightedBeats.map((item) => item.beat));
+      else {
+        setCursorTick(tick);
+        setPlaying([]);
+      }
+    };
     api.playerPositionChanged.on((e) => {
-      if (e.isSeek) setCursorTick(e.currentTick);
+      if (e.isSeek && api.playerState !== synth.PlayerState.Playing) showPausedBeat(e.currentTick);
       setPosition((prev) =>
         Math.abs(prev.currentMs - e.currentTime) < 120 && prev.endMs === e.endTime
           ? prev
@@ -469,21 +495,6 @@ const ScoreView = ({
       // The page follows the line played (see followLine): alphaTab's own scrolling would measure
       // the whole page as its window.
       if (nowPlaying) lastLineRef.current = -1;
-    });
-    // The notes under the cursor, for the neck: a picked note bright, a tied one still ringing.
-    api.activeBeatsChanged.on(({ activeBeats }) => {
-      if (activeBeats[0]) {
-        setCursorTick(Math.max(...activeBeats.map((b) => b.absolutePlaybackStart)));
-        const barNum = activeBeats[0].voice.bar.index + 1;
-        setPosition((prev) => (prev.currentBar === barNum ? prev : { ...prev, currentBar: barNum }));
-        if (api.playerState === synth.PlayerState.Playing) followLine(api, activeBeats[0]);
-      }
-      const capo = neckRef.current?.capo ?? 0;
-      setPlaying(
-        activeBeats
-          .filter((beat) => beat.voice.bar.staff.index === 0 && beat.voice.bar.staff.track.index === 0)
-          .flatMap((beat) => beat.notes.map((n) => ({ string: n.string - 1, fret: n.fret + capo, ringing: n.isTieDestination }))),
-      );
     });
     api.playbackRangeChanged.on(({ playbackRange }) => {
       if (apiRef.current !== api) return;
@@ -527,14 +538,18 @@ const ScoreView = ({
         sync();
         if (api.playerState === synth.PlayerState.Playing) api.pause();
       };
+      const onSeeked = () => {
+        sync();
+        if (external.paused) showPausedBeat(api.tickPosition);
+      };
       external.addEventListener('play', onPlay);
       external.addEventListener('pause', onPause);
-      external.addEventListener('seeked', sync);
+      external.addEventListener('seeked', onSeeked);
       cleanups.push(() => {
         cancelAnimationFrame(frame);
         external.removeEventListener('play', onPlay);
         external.removeEventListener('pause', onPause);
-        external.removeEventListener('seeked', sync);
+        external.removeEventListener('seeked', onSeeked);
         external.pause();
         external.playbackRate = 1;
       });

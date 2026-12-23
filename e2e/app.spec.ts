@@ -149,14 +149,20 @@ test('transcribes a video into a playable, exportable score', async () => {
   await page.getByRole('button', { name: 'Pause' }).click();
   await expect.poll(() => page.evaluate(() => document.querySelector('video')!.paused)).toBe(true);
 
+  // Stop halfway through the second note. A seek while paused must update
+  // both the visible fret and the origin of the next/previous attack controls.
+  const liveNotes = page.getByTestId('live-notes');
+  await page.locator('video').evaluate((video) => {
+    (video as HTMLVideoElement).currentTime = 0.75;
+  });
+  await expect(liveNotes).toHaveText(/^E4 ·/);
   // Mark the same phrase on the video and the synth, without selecting whole bars.
   await page.getByRole('button', { name: 'Follow frets' }).click();
   await expect(page.getByTestId('fretboard')).toHaveAttribute('data-last-fret', '8');
   await expect(page.getByTestId('upcoming-notes')).toBeVisible();
-  const liveNotes = page.getByTestId('live-notes');
   const firstNotes = await liveNotes.textContent();
   await page.getByRole('button', { name: 'Next attack' }).click();
-  await expect(liveNotes).not.toHaveText(firstNotes!);
+  await expect(liveNotes).toHaveText(/^G4 ·/);
   await page.getByRole('button', { name: 'Previous attack' }).click();
   await expect(liveNotes).toHaveText(firstNotes!);
   const scrubber = page.getByRole('slider', { name: 'Playback position' });
