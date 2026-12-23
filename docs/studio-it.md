@@ -44,3 +44,11 @@ Il motore mantiene Basic Pitch, TabCNN opzionale, Demucs e MediaPipe. La nuova r
 Con gli stessi eventi di Basic Pitch, in modalità **Guitar + violin** il duetto ha prodotto 381 note stimate e la cover nessuna. Per controllare le regressioni su altre chitarre sono state riutilizzate le attivazioni di 36 registrazioni GuitarSet (4.449 eventi) e di quattro esempi locali (247 eventi). Nessuna traccia di violino generata in Auto, sia prima sia dopo.
 
 Per ripetere la verifica su un file locale usa `npm run measure -- "brano.mp4" --violin auto --range 0-45 --range 45-100`. I campi `firstViolinSeconds` e `timingsMs.violin` riportano il primo ingresso e il tempo del rilevatore. Confronta con `--violin off` e `--violin duet`.
+
+## Verifiche della revisione
+
+Sulla build Linux di Electron sono passati tutti i 15 scenari Playwright di `e2e/app.spec.ts`. Quattordici sono stati eseguiti senza pesi Demucs preinstallati, il quindicesimo separatamente con `htdemucs_6s.onnx`. Il secondo avvio verifica il basso isolato, l’accordatura, la trascrizione di un’altra parte e il ritorno alla principale. La prova del progetto precedente verifica anche l’ascolto, il passaggio a tab e il recupero delle note nella bozza.
+
+La suite Vitest ha superato 323 prove con due casi opzionali esclusi. Entrambi sono poi passati con i pesi Demucs locali. Sul campione di gruppo incluso il test richiede un guadagno di precisione sulle note del basso superiore a 20 punti percentuali e F1 superiore a 0,80. Queste soglie riguardano il basso del campione. Il test aggiuntivo sulle corde ha verificato l’arresto dell’animazione, le legature e la posizione del bend in pausa. Anche build, controllo dei tipi e lint sono passati.
+
+Per ripetere le verifiche esegui `npm run typecheck`, `npm run lint`, `npm test` e `npm run test:e2e`. Imposta la variabile d’ambiente `TABELLO_DEMUCS_MODEL` sul percorso locale dei pesi per le prove di isolamento. Per ripetere il solo scenario Electron con il modello usa `npm run test:e2e -- -g "isolates the bass of the band sample"`. Le prove non certificano la resa su ogni scheda grafica, la naturalezza di ogni presa o la precisione della trascrizione su brani diversi.
