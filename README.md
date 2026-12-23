@@ -81,10 +81,17 @@ With a confirmed video tab, Versions also keeps the audio-only reading.
 
 In the 3D view, click a fret to hear it. Pause to adjust the preview tone, or select a score note
 and use **Replace selected note** to edit it. **Wireframe** toggles the mesh.
+Strings vibrate after a pluck and follow bends in the score. **Hands** suggests a fingering
+from the tab, including when there is no video.
+
+For a guitar duet, **Violin part** defaults to **Auto**. **Guitar only** keeps every note
+on the main tab. **Guitar + violin** also looks for shorter phrases. The violin plays
+synthesized notes inferred from the mix. On old projects you can copy those notes back
+into the main draft, or import again to reanalyse the recording.
+
 In **Transcription → Tone**, use **Match tone** to approximate the brightness of a newly
 transcribed recording. Adjust **Treble** and **Drive** to taste. This affects the synth only.
-See the [technology guide and timing measurements in Italian](docs/tecnologie-it.md)
-and [Guitar+ benchmarks](docs/guitar-plus-it.md).
+See the [technology guide and timing measurements in Italian](docs/tecnologie-it.md), [Guitar+ benchmarks](docs/guitar-plus-it.md) and [practice and duet checks](docs/studio-it.md).
 
 ## Under the hood
 
