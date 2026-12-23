@@ -159,7 +159,10 @@ export type Sensitivity = 'low' | 'normal' | 'high';
 
 export const SENSITIVITIES: Sensitivity[] = ['low', 'normal', 'high'];
 
+export type ViolinMode = 'auto' | 'off' | 'duet';
+
 export interface TranscriptionRequest {
+  violin?: ViolinMode;
   instrument: InstrumentId;
   sensitivity: Sensitivity;
   tabCNN?: boolean;

@@ -46,6 +46,7 @@ import { matchesValue, noteSpan, tickTime, valueChoices } from '@/lib/music/leng
 import { allNoteLocations, applyEdit, findNote, insertNote, locateSource, otherPositions, staffStep, type NoteEdit, type NoteLocation } from '@/lib/music/edit';
 import { toAlphaTex, toMidi } from '@/lib/music/export';
 import { hasParts, partNotes } from '@/lib/music/parts';
+import { rejoinPart } from '@/lib/music/guitarPart';
 import { toGuitarPro } from '@/lib/music/guitarPro';
 import { anchorBeat, beatGrid, chooseTempoMode, clickBarPhase, clickGrid, constantGrid, detectTempoChanges, followPlayer } from '@/lib/music/tempo';
 import { alphaTexPitch, detectKey, detectMeter, estimateTempo, makeKey } from '@/lib/music/theory';
@@ -1355,6 +1356,17 @@ const ProjectEditor = ({ project }: { project: Project }) => {
           timing={timing}
           chords={settings.chords}
           asTab={settings.trackTab?.includes(openTrack.id) ?? false}
+          onRejoin={(part) => {
+            const merged = rejoinPart(notes, part);
+            if (merged !== notes) {
+              setHistory(h => [...h.slice(-99), notes]);
+              setFuture([]);
+              saveNotes(merged);
+            }
+            void openTrackById(null);
+            toast({ title: merged === notes ? 'All notes are already on the main tab' : `Copied ${merged.length - notes.length} notes to the draft`,
+              description: merged === notes ? undefined : 'Undo to revert, or save the draft as a version.' });
+          }}
           onAsTabChange={(asTab) =>
             updateSettings({ ...settings, trackTab: asTab ? [...(settings.trackTab ?? []), openTrack.id] : (settings.trackTab ?? []).filter((t) => t !== openTrack.id) })
           }

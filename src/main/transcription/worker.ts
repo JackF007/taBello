@@ -118,13 +118,13 @@ process.parentPort.on('message', async ({ data: message }: { data: MainToWorkerM
       throw new PipelineError('no-music', NO_MUSIC_MESSAGE);
     }
     // A violin playing with the guitar: its notes go apart (see bowed.ts).
-    const { plucked, bowed } = data.splitBowed ? splitBowed(audio, SAMPLE_RATE, notes) : { plucked: notes, bowed: [] };
+    const { plucked, bowed } = data.splitBowed ? splitBowed(audio, SAMPLE_RATE, notes, data.duet) : { plucked: notes, bowed: [] };
     post({
       type: 'result',
       notes: plucked,
       tone: data.range ? undefined : estimateTone(audio, SAMPLE_RATE, plucked),
       // Let the player compare or restore the original result without running either net again.
-      ...(basicNotes ? { basicNotes: data.splitBowed ? splitBowed(audio, SAMPLE_RATE, basicNotes).plucked : basicNotes } : {}),
+      ...(basicNotes ? { basicNotes: data.splitBowed ? splitBowed(audio, SAMPLE_RATE, basicNotes, data.duet).plucked : basicNotes } : {}),
       durationSeconds,
       ...(metronome ? { metronome } : {}),
       ...(stems ? { stems } : {}),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asGuitarPart } from './guitarPart';
+import { asGuitarPart, rejoinPart } from './guitarPart';
 
 const standard = [40, 45, 50, 55, 59, 64];
 const note = (start: number, pitch: number, velocity = 0.6) => ({ start, duration: 0.4, pitch, velocity });
@@ -22,4 +22,14 @@ describe('another part written for guitar', () => {
     const seven = [45, 48, 52, 55, 57, 60, 64].map((p) => note(0, p, p === 57 ? 0.2 : 0.6));
     expect(asGuitarPart(seven, standard, 22).map((n) => n.pitch)).toEqual([45, 48, 52, 55, 60, 64]);
   });
+});
+
+it('rejoins a saved violin part once and keeps local edits', () => {
+  const part = [note(1, 67), note(2, 69)];
+  const edited = { ...part[1], duration: 2, string: 4 };
+  const main = [note(1, 42), edited];
+  const result = rejoinPart(main, part);
+  expect(result).toEqual([main[0], part[0], edited]);
+  expect(rejoinPart(result, part)).toBe(result);
+  expect(main).toHaveLength(2);
 });

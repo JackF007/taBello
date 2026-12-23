@@ -18,6 +18,7 @@ import {
   type SeparationPart,
   type Sensitivity,
   type TrackInfo,
+  type ViolinMode,
   type UpdateInfo,
 } from '../shared/ipc';
 import { isInstrumentId, PART_RANGES, type InstrumentId } from '../shared/instruments';
@@ -168,7 +169,7 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean, acti
   /** Transcribes a file and saves the result as a project; progress goes to the calling window. */
   const runTranscription = async (
     event: IpcMainInvokeEvent,
-    job: { inputPath: string; instrument: InstrumentId; sensitivity: Sensitivity; isolate: boolean; tabCNN?: boolean; title?: string },
+    job: { inputPath: string; instrument: InstrumentId; sensitivity: Sensitivity; isolate: boolean; tabCNN?: boolean; violin?: ViolinMode; title?: string },
   ): Promise<IpcResult<ProjectSummary>> => {
     const sendProgress = (progress: unknown) => {
       if (!event.sender.isDestroyed()) event.sender.send(IpcChannels.transcriptionProgress, progress);
@@ -191,8 +192,8 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean, acti
       separation = { modelPath: model.path, source, stemsDir: stemsTempDir(), keep: model.sixPart ? SIX_PART_TRACKS : FOUR_PART_TRACKS };
     }
     // A violin playing with a guitar ends up in its part: its bowed notes are told apart.
-    const splitBowed = job.instrument !== 'bass';
-    const result = await transcription.transcribe(job.inputPath, job.instrument, job.sensitivity, sendProgress, separation, { splitBowed, tabCNN: job.tabCNN });
+    const splitBowed = job.instrument === 'guitar' && job.violin !== 'off';
+    const result = await transcription.transcribe(job.inputPath, job.instrument, job.sensitivity, sendProgress, separation, { splitBowed, duet: job.violin === 'duet', tabCNN: job.tabCNN });
     if (!result.ok) {
       if (separation?.stemsDir) await rm(separation.stemsDir, { recursive: true, force: true });
       if (result.error.code !== 'cancelled') log('error', `Transcription failed (${job.instrument}${job.isolate ? ', isolated' : ''}): ${result.error.message}`);
@@ -218,7 +219,7 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean, acti
     isInstrumentId(instrument) && SENSITIVITIES.includes(sensitivity as never) && (isolate === undefined || typeof isolate === 'boolean');
 
   handle(IpcChannels.transcribe, async (event, payload: unknown): Promise<IpcResult<ProjectSummary>> => {
-    const { path: inputPath, instrument, sensitivity, isolate, tabCNN } = (payload ?? {}) as Record<string, unknown>;
+    const { path: inputPath, instrument, sensitivity, isolate, tabCNN, violin } = (payload ?? {}) as Record<string, unknown>;
     const isUnc = typeof inputPath === 'string' && (inputPath.startsWith('\\\\') || inputPath.startsWith('//'));
     if (typeof inputPath !== 'string' || !path.isAbsolute(inputPath) || isUnc || !validRequest(instrument, sensitivity, isolate)) {
       return fail('invalid', 'Please choose a local audio or video file from your computer.');
@@ -230,13 +231,14 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean, acti
       instrument: instrument as InstrumentId,
       sensitivity: sensitivity as Sensitivity,
       isolate: isolate === true,
+      violin: violin === 'off' || violin === 'duet' ? violin : 'auto',
       tabCNN: instrument === 'guitar' && tabCNN === true,
     });
   });
 
   handle(IpcChannels.transcribeSample, async (event, sampleId: unknown, payload: unknown): Promise<IpcResult<ProjectSummary>> => {
     const sample = getSample(sampleId);
-    const { instrument, sensitivity, isolate, tabCNN } = (payload ?? {}) as Record<string, unknown>;
+    const { instrument, sensitivity, isolate, tabCNN, violin } = (payload ?? {}) as Record<string, unknown>;
     if (!sample || !validRequest(instrument, sensitivity, isolate)) return fail('invalid', 'Unknown sample.');
     const inputPath = path.join(samplesDir(), sample.file);
     const isFile = await stat(inputPath).then((s) => s.isFile(), () => false);
@@ -246,6 +248,7 @@ export function registerIpcHandlers(isTrustedUrl: (url: string) => boolean, acti
       instrument: instrument as InstrumentId,
       sensitivity: sensitivity as Sensitivity,
       isolate: isolate === true,
+      violin: violin === 'off' || violin === 'duet' ? violin : 'auto',
       tabCNN: instrument === 'guitar' && tabCNN === true,
       title: sample.title,
     });
