@@ -152,7 +152,6 @@ export function buildInstrument(instrument: InstrumentId, count: number, capo: n
     const nut = new T.Vector3(0, lane(s), 0.32);
     const gauge = (bass ? 0.09 : 0.065) - s * (bass ? 0.011 : 0.007);
     rod(steel, new T.Vector3(x, y, -0.12), nut, gauge);
-    rod(steel, nut, new T.Vector3(scale, lane(s), 0.39), gauge);
   }
   for (const [material, geometries] of batches) {
     const geo = mergeGeometries(geometries);
