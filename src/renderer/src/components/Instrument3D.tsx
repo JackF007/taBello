@@ -3,6 +3,8 @@ import * as T from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { InstrumentId } from '../../../shared/instruments';
 import { buildInstrument, dimensions } from '@/lib/instrument/model';
+import { stringBank } from '@/lib/instrument/strings';
+import type { loadHands } from '@/lib/instrument/hands';
 import { fretWindow } from '@/lib/music/practice';
 import type { FretboardNote } from './Fretboard';
 
@@ -17,6 +19,10 @@ interface Props {
   reset: number;
   flipped: boolean;
   wireframe: boolean;
+  hands: boolean;
+  playing: boolean;
+  getTick: () => number;
+  onHandError: () => void;
   onFret: (string: number, fret: number) => void;
   onUnavailable: () => void;
 }
@@ -64,6 +70,11 @@ function createView(canvas: HTMLCanvasElement, instrument: InstrumentId, strings
   const model = buildInstrument(instrument, strings, capo);
   scene.add(model);
   const { scale, width, frets, wire, lane } = dimensions(instrument, strings);
+  const lines = stringBank(model, instrument, strings, capo);
+  let pose: Awaited<ReturnType<typeof loadHands>> | undefined;
+  let loading = false;
+  let disposed = false;
+  let state: Props | undefined;
   const numbers = new Map<number, T.Sprite>();
   const dots = new Map<string, T.Sprite>();
   for (let fret = 1; fret <= frets; fret++) {
@@ -85,6 +96,15 @@ function createView(canvas: HTMLCanvasElement, instrument: InstrumentId, strings
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const draw = () => {
     frame = 0;
+    if (state) {
+      const now = performance.now();
+      if (lines.draw(state.notes, state.getTick(), now, state.playing, reducedMotion)) requestDraw();
+      for (const note of state.notes) {
+        const dot = dots.get(note.string + '/' + note.fret);
+        if (dot) dot.position.y = sign * (lane(note.string) + lines.bank[note.string].shift);
+      }
+      if (pose?.group.visible && pose.draw(state.notes, lines.bank, now, reducedMotion)) requestDraw();
+    }
     if (tween) {
       const shift = aim.clone().sub(controls.target);
       tween = shift.length() > 0.08 && !reducedMotion;
@@ -152,17 +172,37 @@ function createView(canvas: HTMLCanvasElement, instrument: InstrumentId, strings
       while (fret < frets && x > wire(fret)) fret++;
       let string = 0;
       for (let i = 1; i < strings; i++) if (Math.abs(lane(i) - y) < Math.abs(lane(string) - y)) string = i;
+      lines.strike(string);
+      lines.bank[string].dirty = true;
+      requestDraw();
       return { string, fret };
     },
     update(options: Props) {
-      const state = options.notes.map((n) => `${n.string}/${n.fret}/${!!n.ringing}`).join(',');
+      const key = JSON.stringify([options.notes, options.playing, options.hands]);
       const flipped = sign !== (options.flipped ? -1 : 1);
-      if (wireframe === options.wireframe && !flipped && shot === options.shot && reset === options.reset && state === lastNotes) return;
-      lastNotes = state;
+      if (wireframe === options.wireframe && !flipped && shot === options.shot && reset === options.reset && key === lastNotes) return;
+      lastNotes = key;
+      state = options;
+      lines.update(options.notes, options.playing, options.colors);
+      if (pose) pose.group.visible = options.hands;
+      if (options.hands && !pose && !loading) {
+        loading = true;
+        import('@/lib/instrument/hands').then(m => m.loadHands(dimensions(instrument, strings), capo)).then(result => {
+          if (disposed) return result.dispose();
+          pose = result;
+          model.add(pose.group);
+          pose.group.visible = !!state?.hands;
+          canvas.dataset.hands = 'ready';
+          requestDraw();
+        }).catch(() => {
+          loading = false;
+          if (!disposed) options.onHandError();
+        });
+      }
       if (wireframe !== options.wireframe) {
         wireframe = options.wireframe;
         model.traverse((node) => {
-          if (node instanceof T.Mesh) node.material.wireframe = wireframe;
+          if (node instanceof T.Mesh && !(node instanceof T.SkinnedMesh)) node.material.wireframe = wireframe;
         });
       }
       if (flipped) {
@@ -208,6 +248,10 @@ function createView(canvas: HTMLCanvasElement, instrument: InstrumentId, strings
       requestDraw();
     },
     dispose() {
+      disposed = true;
+      delete canvas.dataset.hands;
+      pose?.group.removeFromParent();
+      pose?.dispose();
       observer.disconnect();
       controls.dispose();
       cancelAnimationFrame(frame);

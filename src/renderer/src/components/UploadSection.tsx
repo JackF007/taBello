@@ -65,7 +65,7 @@ const UploadSection = ({ onFileSelected, disabled = false, maxMinutes = 15 }: Up
         processFile(e.dataTransfer.files[0]);
       }}
       data-active={isDragging}
-      className={`neon-border rounded-2xl bg-card/70 p-10 flex flex-col items-center justify-center text-center transition-transform duration-200
+      className={`neon-border rounded-2xl bg-gradient-to-br from-gh-orange/10 via-card to-gh-yellow/5 px-4 py-8 flex-1 flex flex-col items-center justify-center text-center transition-transform duration-200
         ${isDragging ? 'scale-[1.01]' : ''}
         ${disabled ? 'opacity-50 pointer-events-none' : ''}`}
     >

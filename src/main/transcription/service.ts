@@ -27,6 +27,7 @@ export interface TranscriptionOutput {
 export interface DetectionOptions {
   range?: { minHz: number; maxHz: number };
   splitBowed?: boolean;
+  duet?: boolean;
   tabCNN?: boolean;
 }
 

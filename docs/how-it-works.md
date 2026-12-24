@@ -31,13 +31,12 @@ responsive, and cancelling simply ends the process.
    it is downloaded once, or imported by hand, and its SHA-256 is checked before use
    (`separation/model.ts`). The four-part htdemucs of earlier versions (174 MB, no guitar or piano
    part) keeps working when it is the one installed.
-   - **A violin with a guitar.** No separation model has a part for the violin: htdemucs_6s keeps
-     it in the guitar part. Its notes are told apart one by one (`bowed.ts`): a plucked string is
-     loudest at once, a bowed one swells in. A note that takes 80 ms or more to come within 3 dB of
-     its peak and rises 6 dB or more after its first 20 ms is taken for bowed; when at least 5% of
-     the notes (and 20) are, they go to a *Bowed (violin)* track. This is a weak filter: on a
-     violin and guitar duet it catches about one violin note in eight, and takes about 2% of a
-     guitar's notes for bowed.
+   - **A violin with a guitar.** Demucs has no violin stem. On guitar, Auto looks for
+     repeated isolated swells above the violin's open G, tests sustain and upper harmonics,
+     then follows a nearby melody (see `bowed.ts`). Guitar only skips this pass. Guitar +
+     violin lowers the evidence threshold. The estimated part is played by the bundled
+     violin preset. The original source remains the full mix. Use Copy notes to main tab
+     to recover wrongly assigned notes as an undoable edit.
 3. **Metronome.** A click track is the same sound repeated on every beat, so it can be recognised and
    subtracted (`metronome.ts`). Its clicks also give the exact beats and, with accents, the bars.
 4. **Note detection.** Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch-ts) (a small

@@ -4,9 +4,9 @@
 // nothing to disk.
 //
 //   npm run measure -- <audio or video> [--isolate guitar|bass|ukulele] [--model <htdemucs .onnx>]
-//                      [--range 0-45 --range 60-150 ...] [--min-pitch 79] [--tabcnn]
+//                      [--range 0-45 --range 60-150 ...] [--min-pitch 79] [--tabcnn] [--violin auto|off|duet]
 //
-// --model defaults to TABELLO_DEMUCS_MODEL. With a guitar or ukulele, the bowed notes told apart
+// --model defaults to TABELLO_DEMUCS_MODEL. With a guitar, the bowed notes told apart
 // (bowed.ts) are counted too.
 import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
@@ -30,7 +30,7 @@ const assets = {
 };
 
 function parseArgs(argv: string[]) {
-  const options = { input: '', instrument: 'guitar' as InstrumentId, isolate: false, tabCNN: false, model: process.env.TABELLO_DEMUCS_MODEL ?? '', ranges: [] as [number, number][], minPitch: 79 };
+  const options = { input: '', violin: 'auto', instrument: 'guitar' as InstrumentId, isolate: false, tabCNN: false, model: process.env.TABELLO_DEMUCS_MODEL ?? '', ranges: [] as [number, number][], minPitch: 79 };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const next = () => argv[++i] ?? '';
@@ -45,7 +45,10 @@ function parseArgs(argv: string[]) {
       if (!isInstrumentId(id)) throw new Error(`Unknown instrument: ${id}`);
       options.instrument = id;
     } else if (arg === '--model') options.model = next();
-    else if (arg === '--tabcnn') options.tabCNN = true;
+    else if (arg === '--violin') {
+      options.violin = next();
+      if (!['auto', 'duet', 'off'].includes(options.violin)) throw new Error('Use --violin auto, duet or off.');
+    } else if (arg === '--tabcnn') options.tabCNN = true;
     else if (arg === '--min-pitch') options.minPitch = Number(next());
     else if (arg === '--range') {
       const [from, to] = next().split('-').map(Number);
@@ -54,7 +57,7 @@ function parseArgs(argv: string[]) {
     } else if (!options.input) options.input = arg;
     else throw new Error(`Unexpected argument: ${arg}`);
   }
-  if (!options.input) throw new Error('Usage: npm run measure -- <audio or video> [--isolate guitar] [--range 0-45] [--min-pitch 79] [--tabcnn]');
+  if (!options.input) throw new Error('Usage: npm run measure -- <audio or video> [--isolate guitar] [--range 0-45] [--min-pitch 79] [--tabcnn] [--violin auto|off|duet]');
   if (options.tabCNN && options.instrument !== 'guitar') throw new Error('--tabcnn is only available for standard guitar.');
   if (options.isolate && !options.model) throw new Error('--isolate needs the model: --model <path> or TABELLO_DEMUCS_MODEL.');
   return options;
@@ -118,8 +121,12 @@ if (options.tabCNN && detected.length >= 3) {
   detected = combineGuitarNotes(activations, detected, scores);
   mark('combine');
 }
-const fretted = options.instrument !== 'bass';
-const { plucked, bowed } = fretted ? splitBowed(audio, SAMPLE_RATE, detected) : { plucked: detected, bowed: [] as NoteEvent[] };
+const violin = options.instrument === 'guitar' ? options.violin : 'off';
+mark('noteDetection');
+const { plucked, bowed } = violin !== 'off'
+  ? splitBowed(audio, SAMPLE_RATE, detected, violin === 'duet')
+  : { plucked: detected, bowed: [] as NoteEvent[] };
+mark('violin');
 const duration = audio.length / SAMPLE_RATE;
 const passesMusicCheck = rawMusical !== false && signal.musical && assessNotes(detected, duration) !== 'none' && hasMusicalNotes(detected, duration, signal.windows);
 mark('post');
@@ -140,6 +147,8 @@ console.log(
       instrument: options.instrument,
       ...(options.tabCNN ? { tabCNN: true, suggestedStrings: detected.filter((n) => n.suggestedString !== undefined).length } : {}),
       isolated: options.isolate,
+      violin,
+      firstViolinSeconds: bowed[0]?.start ?? null,
       seconds: Math.round(duration * 10) / 10,
       minPitch: options.minPitch,
       ranges: ranges.map((range) => ({

@@ -135,5 +135,5 @@ export const PART_NAMES: Record<PartName, string> = {
   piano: 'Piano',
   vocals: 'Vocals',
   other: 'Other instruments',
-  bowed: 'Bowed (violin)',
+  bowed: 'Violin (estimated)',
 };

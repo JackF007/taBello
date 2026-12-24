@@ -198,6 +198,7 @@ const ScoreView = ({
   const [hasRange, setHasRange] = useState(false);
   const [in3D, setIn3D] = useState(false);
   const [full, setFull] = useState(false);
+  const [hands, setHands] = useState(false);
   const [wireframe, setWireframe] = useState(false);
   const [tone, setTone] = useState(0.65);
   const [showTone, setShowTone] = useState(false);
@@ -440,7 +441,10 @@ const ScoreView = ({
       setPlaying(
         activeBeats
           .filter((beat) => beat.voice.bar.staff.index === 0 && beat.voice.bar.staff.track.index === 0)
-          .flatMap((beat) => beat.notes.map((n) => ({ string: n.string - 1, fret: n.fret + capo, ringing: n.isTieDestination }))),
+          .flatMap((beat) => beat.notes.map((n) => ({ string: n.string - 1, fret: n.fret + capo, ringing: n.isTieDestination,
+            tick: beat.absolutePlaybackStart, duration: beat.playbackDuration,
+            bend: n.bendPoints ?? undefined, vibrato: !!(n.vibrato || beat.vibrato),
+           }))),
       );
     };
     api.activeBeatsChanged.on(({ activeBeats }) => showBeats(activeBeats));
@@ -1186,6 +1190,8 @@ const ScoreView = ({
                       className="h-6 rounded-full px-2.5 text-xs">{name}</ToggleGroupItem>
                   ))}
                 </ToggleGroup>
+                <Toggle pressed={hands} onPressedChange={setHands} aria-label="Suggested hands"
+                  title="Estimated fingering and fingerpicking pattern from the tab" className="h-6 rounded-full px-2 text-xs">Hands</Toggle>
                 <Toggle pressed={wireframe} onPressedChange={setWireframe} aria-label="Wireframe"
                   title="Show the instrument mesh" className="h-6 rounded-full px-2 text-xs">Wireframe</Toggle>
                 <Toggle pressed={flipped} onPressedChange={setFlipped} aria-label="Flip instrument"
@@ -1259,6 +1265,8 @@ const ScoreView = ({
             <Suspense fallback={<div className="flex h-44 items-center justify-center text-sm">Loading instrument…</div>}>
               <Instrument3D instrument={neck.instrument} strings={neck.strings.length} capo={neck.capo}
                 colors={STRING_COLORS} notes={picked && !isPlaying ? [picked] : chosen && !isPlaying ? [chosen] : playing}
+                playing={isPlaying} getTick={() => apiRef.current?.tickPosition ?? 0}
+                hands={hands} onHandError={() => { setHands(false); setNotice('Hand models unavailable. The 3D neck is still active.'); }}
                 wireframe={wireframe} onFret={(string, fret) => {
                   fretAudio.current ??= new AudioContext();
                   audition(fretAudio.current, neck.tuning[string] + fret, tone);

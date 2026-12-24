@@ -24,7 +24,8 @@ license files, and the soundfont license next to the soundfont asset.
 | [alphaTab](https://github.com/CoderLine/alphaTab) | 1.8.4 | MPL-2.0 | Daniel Kuschny and contributors (used unmodified) |
 | [Bravura](https://github.com/steinbergmedia/bravura) music font (shipped with alphaTab) | — | SIL OFL 1.1 | Steinberg Media Technologies GmbH |
 | Digit shapes for reading tabs in videos (`tabGlyphs.ts`: 12×12 outlines of 0–9, X and parentheses, rendered from [Liberation](https://github.com/liberationfonts/liberation-fonts), [DejaVu](https://dejavu-fonts.github.io/), [GNU FreeFont](https://www.gnu.org/software/freefont/) and [Carlito](https://github.com/googlefonts/carlito)) | — | SIL OFL 1.1 (Liberation, Carlito); Bitstream Vera license (DejaVu); GPL-3.0+ with font exception (FreeFont) | Red Hat; DejaVu authors; GNU FreeFont contributors; Łukasz Dziedzic |
-| [GeneralUser GS](https://github.com/mrbumpy409/GeneralUser-GS) soundfont — guitars, bass and metronome click, reduced and rebalanced by `scripts/build-soundfont.py` | 2.0.3 | GeneralUser GS License v2.0 (free use and modification, see `soundfont/LICENSE.txt`) | S. Christian Collins |
+| [WebXR Input Profiles assets](https://github.com/immersive-web/webxr-input-profiles) — generic-hand left and right GLB | 1.0.20 | MIT (see `hands/LICENSE.md`) | Amazon |
+| [GeneralUser GS](https://github.com/mrbumpy409/GeneralUser-GS) soundfont — guitars, bass, piano, violin, choir, strings and metronome click, reduced and rebalanced by `scripts/build-soundfont.py` | 2.0.3 | GeneralUser GS License v2.0 (free use and modification, see `soundfont/LICENSE.txt`) | S. Christian Collins |
 | [@tonejs/midi](https://github.com/Tonejs/Midi) | 2.0.28 | MIT | Yotam Mann |
 | [React](https://react.dev/) | 18.3.1 | MIT | Facebook, Inc. and its affiliates |
 | [React Router](https://reactrouter.com/) | 7.18.5 | MIT | React Training LLC; Remix Software Inc. |

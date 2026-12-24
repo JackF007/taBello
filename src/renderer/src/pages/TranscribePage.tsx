@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
 import AboutAi from '@/components/AboutAi';
 import InstrumentPicker from '@/components/InstrumentPicker';
 import IsolateControl from '@/components/IsolateControl';
 import SampleTracks from '@/components/SampleTracks';
 import Tour, { type TourStep } from '@/components/Tour';
-import NoteHighway from '@/components/NoteHighway';
 import UploadSection from '@/components/UploadSection';
 import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -21,7 +20,7 @@ import { useSeparationModel } from '@/lib/separationModel';
 import { cn } from '@/lib/utils';
 import { useTour } from '@/lib/useTour';
 import { watchHand } from '@/lib/vision/handVision';
-import type { IpcResult, ProjectSummary, Sensitivity, TranscriptionProgress } from '../../../shared/ipc';
+import type { IpcResult, ProjectSummary, Sensitivity, ViolinMode, TranscriptionProgress } from '../../../shared/ipc';
 import { INSTRUMENTS, type InstrumentId } from '../../../shared/instruments';
 import type { Sample } from '../../../shared/samples';
 
@@ -62,6 +61,9 @@ const HOME_TOUR: TourStep[] = [
 const TranscribePage = () => {
   const [instrument, setInstrument] = useState<InstrumentId>('guitar');
   const [sensitivity, setSensitivity] = useState<Sensitivity>('normal');
+  const [violin, setViolin] = useState<ViolinMode>('auto');
+  const { data: projects } = useQuery({ queryKey: ['projects'], queryFn: () => requireApi().listProjects(), enabled: !!tabello });
+  const latest = projects?.reduce<ProjectSummary | undefined>((a, b) => !a || b.updatedAt > a.updatedAt ? b : a, undefined);
   const [tabCNN, setTabCNN] = useState(false);
   const [isolate, setIsolate] = useState(false);
   const [source, setSource] = useState<{ name: string; isolate: boolean; video: boolean } | null>(null);
@@ -333,7 +335,7 @@ const TranscribePage = () => {
       selected.name,
       useIsolation,
       instrument,
-      () => requireApi().transcribe(selected, { instrument, sensitivity, tabCNN: instrument === 'guitar' && tabCNN, isolate: useIsolation }),
+      () => requireApi().transcribe(selected, { instrument, sensitivity, violin, tabCNN: instrument === 'guitar' && tabCNN, isolate: useIsolation }),
       selected,
     );
 
@@ -343,7 +345,7 @@ const TranscribePage = () => {
     const withIsolation = sample.band ? !!model?.installed : useIsolation;
     const part = sample.band ? instrument : sample.instrument;
     void run(sample.title, withIsolation, part, () =>
-      requireApi().transcribeSample(sample.id, { instrument: part, sensitivity, tabCNN: instrument === 'guitar' && part === 'guitar' && tabCNN, isolate: withIsolation }),
+      requireApi().transcribeSample(sample.id, { instrument: part, sensitivity, violin, tabCNN: instrument === 'guitar' && part === 'guitar' && tabCNN, isolate: withIsolation }),
     );
   };
 
@@ -385,28 +387,18 @@ const TranscribePage = () => {
   }, [progress, source, thoughts, scanStats, stages, currentStage, percent]);
 
   return (
-    <div className="max-w-6xl mx-auto px-6 py-10">
-      <section className="grid items-center gap-10 lg:grid-cols-[1.1fr_0.9fr] mb-10">
-        <div className="animate-rise-in">
-          <span className="inline-flex items-center gap-1.5 rounded-full border bg-card/70 px-3 py-1 text-xs font-semibold text-muted-foreground mb-5">
-            <ShieldCheck className="h-3.5 w-3.5 text-gh-green" /> Audio stays 100% offline
-          </span>
-          <h1 className="text-5xl leading-[1.05] mb-5">
-            Turn any recording
-            <br />
-            into <span className="text-fire">tabs &amp; sheet music</span>
-          </h1>
-          <p className="text-lg text-muted-foreground max-w-lg">
-            Guitar, bass or ukulele: TaBello listens and writes the tab, capo included, entirely on your computer. Nothing is
-            uploaded.
-          </p>
-        </div>
-        <NoteHighway speed={busy ? 'fast' : 'idle'} className="h-64 mx-auto w-full max-w-md" />
-      </section>
+    <div className="max-w-6xl mx-auto px-6 py-7">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-4 animate-rise-in">
+        <h1 className="text-3xl sm:text-4xl">New <span className="text-fire">transcription</span></h1>
+        <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+          <ShieldCheck className="h-4 w-4 text-gh-green" /> Audio stays 100% offline
+        </span>
+      </header>
 
-      <section className="panel p-6 space-y-6 animate-rise-in [animation-delay:120ms]">
+      <section className={cn('grid gap-5 animate-rise-in', !busy && 'lg:grid-cols-[1.05fr_1fr]')}>
+        <div className={cn('panel p-5 space-y-5', busy && 'hidden')}>
         <div data-tour="instrument">
-          <h2 className="text-sm uppercase tracking-widest text-muted-foreground mb-3">1 · Pick your instrument</h2>
+          <div className="mb-3 flex items-center justify-between gap-2"><h2 className="text-sm uppercase tracking-widest text-muted-foreground">1 · Pick your instrument</h2><AboutAi className="text-muted-foreground" /></div>
           <InstrumentPicker value={instrument} onChange={setInstrument} disabled={busy} />
         </div>
 
@@ -430,7 +422,6 @@ const TranscribePage = () => {
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-            <AboutAi className="ml-auto text-muted-foreground" />
           </div>
           <p className="text-xs text-muted-foreground">{SENSITIVITY_HINTS[sensitivity]}</p>
         </div>
@@ -453,7 +444,27 @@ const TranscribePage = () => {
           />
         </div>
 
-        <div data-tour="drop">
+        {instrument === 'guitar' && (
+          <div className="border-t pt-4 space-y-2">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <label htmlFor="violin" className="text-sm font-medium">Violin part</label>
+              <select id="violin" className="rounded-full border bg-secondary px-3 py-1.5 text-sm" disabled={busy}
+                value={violin} onChange={(e) => setViolin(e.target.value as ViolinMode)}>
+                <option value="auto">Auto</option>
+                <option value="off">Guitar only</option>
+                <option value="duet">Guitar + violin</option>
+              </select>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {violin === 'off' ? 'Keep every detected note in the guitar tab.'
+                : violin === 'auto' ? 'Create a separate score only for sustained passages that sound bowed.'
+                : 'Look for shorter violin phrases too. Notes are estimated from the mix and may include guitar.'}
+            </p>
+          </div>
+        )}
+        </div>
+
+        <div className="flex min-w-0 flex-col panel p-5" data-tour="drop">
           <h2 className="text-sm uppercase tracking-widest text-muted-foreground mb-3">2 · Drop your {INSTRUMENTS[instrument].name.toLowerCase()} recording</h2>
           {busy ? (
             <div className="rounded-2xl border bg-background/60 p-6 space-y-5" aria-live="polite">
@@ -576,7 +587,18 @@ const TranscribePage = () => {
               )}
             </div>
           ) : (
-            <UploadSection onFileSelected={start} maxMinutes={useIsolation ? 10 : 15} />
+            <>
+              <UploadSection onFileSelected={start} maxMinutes={useIsolation ? 10 : 15} />
+              {latest && (
+                <Link to={`/project/${latest.id}`} className="mt-4 flex items-center gap-4 rounded-xl border bg-secondary/40 p-4 hover:bg-secondary">
+                  <div className="min-w-0 flex-1">
+                    <span className="text-xs text-muted-foreground">Continue practicing</span>
+                    <div className="truncate font-medium">{latest.title}</div>
+                  </div>
+                  <span className="text-xs text-gh-yellow">{formatDuration(latest.durationSeconds)} →</span>
+                </Link>
+              )}
+            </>
           )}
         </div>
 
@@ -588,7 +610,7 @@ const TranscribePage = () => {
         )}
       </section>
 
-      <section className="panel p-6 mt-10 animate-rise-in [animation-delay:200ms]" aria-labelledby="samples-heading" data-tour="samples">
+      <section className="panel p-6 mt-5 animate-rise-in [animation-delay:200ms]" aria-labelledby="samples-heading" data-tour="samples">
         <h2 id="samples-heading" className="text-sm uppercase tracking-widest text-muted-foreground mb-1">
           No recording at hand? Try a sample
         </h2>

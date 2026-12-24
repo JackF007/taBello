@@ -15,8 +15,9 @@ export interface WorkerRequest {
   separation?: { modelPath: string; source: DemucsSource; stemsDir?: string; keep?: DemucsSource[] };
   /** Detect notes in this range instead of the instrument's (a saved part: piano, vocals, other). */
   range?: { minHz: number; maxHz: number };
-  /** Tell bowed notes (a violin) from the plucked ones and return them apart (guitar, ukulele). */
+  /** Tell bowed notes (a violin) from the plucked ones and return them apart (guitar). */
   splitBowed?: boolean;
+  duet?: boolean;
   tabCNN?: boolean;
 }
 

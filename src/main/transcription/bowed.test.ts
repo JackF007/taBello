@@ -47,3 +47,30 @@ describe('bowed notes', () => {
     expect(plucked).toEqual(notes);
   });
 });
+
+it('does not turn swells below open G3 into a violin part', () => {
+  const { audio, notes } = piece(Array.from({ length: 60 }, () => false));
+  audio.fill(0);
+  notes.forEach((note, i) => {
+    note.pitch = 40 + i % 12;
+    render(audio, note, i % 2 === 0);
+  });
+  expect(splitBowed(audio, RATE, notes, true).plucked).toBe(notes);
+});
+
+it('keeps isolated swells, chord attacks and a solo line in the guitar score', () => {
+  const { audio, notes } = piece(Array.from({ length: 60 }, () => true));
+  expect(splitBowed(audio, RATE, notes).bowed).toEqual([]);
+  const chords = notes.flatMap(n => [n, { ...n, pitch: 45 }]);
+  expect(splitBowed(audio, RATE, chords).plucked).toBe(chords);
+  const sparse = notes.filter((_, i) => i % 15 === 0);
+  expect(splitBowed(audio, RATE, sparse, true).bowed).toEqual([]);
+});
+
+it('allows a short duet only on request without losing or duplicating notes', () => {
+  const { audio, notes } = piece([true, false, true, false, true, false, true, false]);
+  expect(splitBowed(audio, RATE, notes).bowed).toEqual([]);
+  const { plucked, bowed } = splitBowed(audio, RATE, notes, true);
+  expect(bowed.length).toBe(4);
+  expect([...plucked, ...bowed].sort((a,b) => a.start - b.start)).toEqual(notes);
+});

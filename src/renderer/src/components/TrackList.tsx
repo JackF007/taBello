@@ -6,17 +6,15 @@ import { useQuery } from '@tanstack/react-query';
 import { Guitar, Loader2, Music2, Sparkles } from 'lucide-react';
 import ScoreView from '@/components/ScoreView';
 import { Switch } from '@/components/ui/switch';
+import { formatDuration } from '@/lib/format';
 import { requireApi } from '@/lib/api';
 import { useStemAudio } from '@/lib/stemAudio';
 import { arrange, type ArrangeOptions } from '@/lib/music/arrange';
 import { toAlphaTex } from '@/lib/music/export';
-import { asGuitarPart, STAFF_FRETS, STAFF_TUNING } from '@/lib/music/guitarPart';
+import { asGuitarPart, STAFF_SOUNDS, STAFF_FRETS, STAFF_TUNING } from '@/lib/music/guitarPart';
 import type { Key } from '@/lib/music/theory';
 import type { NoteEvent, TrackId, TrackInfo } from '../../../shared/ipc';
 import { INSTRUMENTS, PART_NAMES, PART_WRITTEN_AS, type Instrument, type InstrumentId } from '../../../shared/instruments';
-
-/** General MIDI sounds for parts written on a staff (alphaTex names). */
-const STAFF_SOUNDS: Partial<Record<TrackId, string>> = { piano: 'acousticgrandpiano', bowed: 'violin', vocals: 'choiraahs', other: 'stringensemble1' };
 
 /** How a track is written: as a fretted instrument, or on a staff. */
 function trackWrittenAs(track: TrackId, asTab: boolean): InstrumentId | 'staff' {
@@ -88,6 +86,7 @@ interface TrackScoreProps {
   chords: boolean;
   /** Written as guitar tab, though its part is written on a staff. */
   asTab: boolean;
+  onRejoin: (notes: NoteEvent[]) => void;
   onAsTabChange: (asTab: boolean) => void;
   /** The original recording (null while it cannot follow). */
   media: HTMLMediaElement | null;
@@ -95,7 +94,7 @@ interface TrackScoreProps {
 }
 
 /** One track's score, to read and hear (edits stay with the project's own notes). */
-export const TrackScore = ({ projectId, track, title, key_, timing, chords, asTab, onAsTabChange, media, video }: TrackScoreProps) => {
+export const TrackScore = ({ projectId, track, title, key_, timing, chords, asTab, onAsTabChange, onRejoin, media, video }: TrackScoreProps) => {
   const { data: notes, error } = useQuery<NoteEvent[]>({
     queryKey: ['track-notes', projectId, track.id],
     queryFn: async () => {
@@ -131,10 +130,16 @@ export const TrackScore = ({ projectId, track, title, key_, timing, chords, asTa
         <span>
           <strong className="text-foreground">{PART_NAMES[track.id]}</strong>
           {track.id === 'bowed'
-            ? ': notes that swell in as a bow does, told apart from the guitar’s (the separation keeps a violin with the guitar). Some can be missed or taken wrongly.'
+            ? ' · Estimated from the mix. Play uses synthesized notes. Original plays the full recording.'
             : ': separated from the recording.'}{' '}
-          Read and hear it here; edits are made on the main tab.
+          {notes?.length ? `${notes.length} notes · first entry at ${formatDuration(notes[0].start)}` : ''}
         </span>
+        {track.id === 'bowed' && !!notes?.length && (
+          <button type="button" className={chip} onClick={() => onRejoin(notes)}
+            title="Copy missing notes into the main draft. Undo with Ctrl+Z. The violin score stays available.">
+            Copy notes to main tab
+          </button>
+        )}
         {PART_WRITTEN_AS[track.id] === 'staff' && (
           <label className="ml-auto flex items-center gap-2">
             <Switch checked={asTab} onCheckedChange={onAsTabChange} aria-label="Write as guitar tab" />
@@ -146,6 +151,8 @@ export const TrackScore = ({ projectId, track, title, key_, timing, chords, asTa
         <p role="alert" className="text-sm text-destructive">
           {(error as Error).message}
         </p>
+      ) : notes?.length === 0 || (tex && notes && tex.arrangement.droppedNotes >= notes.length) ? (
+        <p role="status">No playable notes found for this part. Try the original recording on the main tab.</p>
       ) : !tex ? (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading the track…

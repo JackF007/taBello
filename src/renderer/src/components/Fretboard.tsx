@@ -7,6 +7,10 @@ export interface FretboardNote {
   fret: number;
   /** A note picked now (bright) or one still ringing (dimmer). */
   ringing?: boolean;
+  tick?: number;
+  duration?: number;
+  bend?: { offset: number; value: number }[];
+  vibrato?: boolean;
   /** The note selected for editing. */
   selected?: boolean;
   /** Another place the selected note can be played: picking it moves the note there. */

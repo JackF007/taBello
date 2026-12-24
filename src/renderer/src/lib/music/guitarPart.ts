@@ -1,6 +1,6 @@
 // Another instrument's part written for guitar (a violin line, a piano part): its notes moved by
 // octaves onto the neck, and its chords thinned to what six strings and one hand can play.
-import type { NoteEvent } from '../../../../shared/ipc';
+import type { NoteEvent, TrackId } from '../../../../shared/ipc';
 
 /** Notes starting within this time of each other are played together. */
 const TOGETHER = 0.04;
@@ -56,3 +56,13 @@ export function asGuitarPart(notes: NoteEvent[], tuning: number[], frets: number
  */
 export const STAFF_TUNING = [24, 36, 48, 60, 72, 84];
 export const STAFF_FRETS = 24;
+
+/** General MIDI sounds for parts written on a staff (alphaTex names). */
+export const STAFF_SOUNDS: Partial<Record<TrackId, string>> = { piano: 'acousticgrandpiano', bowed: 'violin', vocals: 'choiraahs', other: 'stringensemble1' };
+
+/** Restore missing attacks in an existing draft. Repeating the operation keeps duration and fingering edits. */
+export function rejoinPart(main: NoteEvent[], part: NoteEvent[]) {
+  const keys = new Set(main.map(n => n.pitch + '/' + n.start));
+  const missing = part.filter(n => !keys.has(n.pitch + '/' + n.start));
+  return missing.length ? [...main, ...missing].sort((a,b) => a.start - b.start || a.pitch - b.pitch) : main;
+}

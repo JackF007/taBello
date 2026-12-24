@@ -32,11 +32,15 @@ test.beforeAll(async () => {
 
   // A project saved by an older version with an instrument that is no longer supported.
   const legacyDir = path.join(dir, 'user-data', 'projects', 'a'.repeat(32));
-  mkdirSync(legacyDir, { recursive: true });
+  mkdirSync(path.join(legacyDir, 'tracks'), { recursive: true });
+  writeFileSync(path.join(legacyDir, 'tracks', 'bowed.notes.json'), JSON.stringify([
+    { start: 48, duration: 0.6, pitch: 69, velocity: 0.8 }, { start: 49, duration: 0.6, pitch: 71, velocity: 0.8 },
+  ]));
   writeFileSync(path.join(legacyDir, 'notes.json'), JSON.stringify([{ start: 0, duration: 1, pitch: 60, velocity: 0.8 }]));
   writeFileSync(path.join(legacyDir, 'meta.json'), JSON.stringify({
     schemaVersion: 1, id: 'a'.repeat(32), title: 'old piano project', createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z', sourceName: 'old.wav', sourcePath: path.join(dir, 'old.wav'), durationSeconds: 1,
+    updatedAt: '2026-01-01T00:00:00.000Z', sourceName: 'old.wav', sourcePath: path.join(dir, 'old.wav'), durationSeconds: 50,
+    tracks: [{ id: 'bowed', transcribed: true, audio: false }],
     noteCount: 1, settings: { instrument: 'piano', tuningId: 'standard', tempo: null, capo: null },
   }));
 
@@ -66,11 +70,23 @@ test.afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('reopens projects of removed instruments as guitar', async () => {
+test('reopens projects of removed instruments as guitar and recovers a saved violin part', async () => {
   await page.getByRole('link', { name: 'Library' }).first().click();
   await page.getByRole('link', { name: 'Open old piano project' }).click();
   await expect(page.locator('#instrument')).toContainText('Guitar');
   await expect(page.getByRole('button', { name: 'Play' })).toBeEnabled({ timeout: 30_000 });
+
+  await page.getByTestId('track-bowed').click();
+  const part = page.getByTestId('track-score');
+  await expect(part).toContainText('2 notes · first entry at 0:48');
+  await part.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(part.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await part.getByRole('button', { name: 'Pause' }).click();
+  await part.getByLabel('Write as guitar tab').click();
+  await part.getByRole('button', { name: 'Copy notes to main tab' }).click();
+  await expect(part).toHaveCount(0);
+  await expect(page.getByText('Copied 2 notes to the draft')).toBeVisible();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
 
   await page.getByRole('link', { name: 'Library' }).first().click();
   await page.getByRole('button', { name: 'Delete old piano project' }).click();
@@ -80,6 +96,9 @@ test('reopens projects of removed instruments as guitar', async () => {
 });
 
 test('transcribes a video into a playable, exportable score', async () => {
+  await expect(page.getByLabel('Violin part')).toHaveValue('auto');
+  await page.getByLabel('Violin part').selectOption('off');
+  if (process.env.TABELLO_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.TABELLO_SCREENSHOTS, 'Home.png') });
   await page.setInputFiles('#file-upload', path.join(dir, 'arpeggio.mp4'));
   await page.waitForURL(/#\/project\//, { timeout: 60_000 });
 
@@ -188,6 +207,9 @@ test('transcribes a video into a playable, exportable score', async () => {
   await page.getByRole('button', { name: '3D instrument' }).click();
   const model = page.getByTestId('instrument-3d');
   await expect(model).toBeVisible();
+  const hands = page.getByRole('button', { name: 'Suggested hands' });
+  await hands.click();
+  await expect(model).toHaveAttribute('data-hands', 'ready', { timeout: 15_000 });
   const wireframe = page.getByRole('button', { name: 'Wireframe' });
   await wireframe.click();
   await expect(wireframe).toHaveAttribute('aria-pressed', 'true');

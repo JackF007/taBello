@@ -1,6 +1,6 @@
 """Builds the soundfont TaBello plays scores with, from GeneralUser GS by S. Christian Collins.
 
-It keeps only what TaBello plays (steel and nylon guitar, finger bass, and the metronome click of the
+It keeps only what TaBello plays (guitars, bass, violin, piano, choir, strings and the click of the
 drum kit) and raises each one to the same loudness as the others: alphaTab applies a soundfont's
 attenuation in full, which leaves GeneralUser's guitars about 15 dB quieter than its bass. Sample data
 is copied unchanged.
@@ -14,7 +14,7 @@ import sys
 
 # (bank, program): gain in dB. Bank 0 holds the General MIDI instruments of shared/instruments.ts,
 # bank 128 the drum kit, whose key 33 is alphaTab's metronome click (34 its accented click).
-PRESETS = {(0, 25): 15.7, (0, 33): 4.5, (0, 24): 8.7, (128, 0): 10.0}
+PRESETS = {(0, 25): 15.7, (0, 33): 4.5, (0, 24): 8.7, (0, 40): 5.0, (0, 0): 5.0, (0, 52): 5.0, (0, 48): 5.0, (128, 0): 10.0}
 DRUM_KEYS = {33, 34}
 
 GEN_KEY_RANGE, GEN_ATTENUATION, GEN_INSTRUMENT, GEN_SAMPLE = 43, 48, 41, 53

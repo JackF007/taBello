@@ -69,9 +69,9 @@ const IsolateControl = ({ instrumentName, checked, onCheckedChange, disabled }: 
         disabled={disabled || !model}
         onCheckedChange={(on) => (on && !model?.installed ? setDialogOpen(true) : onCheckedChange(on))}
       />
-      <label htmlFor="isolate" className="text-sm">
+      <label htmlFor="isolate" className="text-sm flex-1 min-w-48">
         <span className="font-medium">Isolate the {instrumentName}</span>
-        <span className="text-muted-foreground"> from a band recording (slower: about the length of the song)</span>
+        <span className="block text-xs text-muted-foreground">Separate a band recording. This can take as long as the song.</span>
       </label>
       {!model?.installed && download !== null && !dialogOpen && (
         <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground" aria-live="polite" title="Demucs, by Meta: its weights are for personal and research use">
