@@ -83,6 +83,7 @@ function handleAppRequest(): void {
     const response = await net.fetch(pathToFileURL(filePath).toString());
     const headers = new Headers(response.headers);
     headers.set('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+    headers.set('X-Content-Type-Options', 'nosniff');
     return new Response(request.method === 'HEAD' ? null : response.body, { status: response.status, headers });
   });
 }
@@ -126,6 +127,7 @@ function handleMediaRequest(): void {
     }
     const headers = new Headers({
       'Content-Type': MEDIA_TYPES[path.extname(sourcePath).toLowerCase()] ?? 'application/octet-stream',
+      'X-Content-Type-Options': 'nosniff',
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'no-store',
       Vary: 'Origin',
@@ -150,9 +152,13 @@ function handleMediaRequest(): void {
         start = Number(range[1]);
         if (range[2]) end = Math.min(Number(range[2]), size - 1);
       } else {
-        start = Math.max(0, size - Number(range[2])); // suffix range: last N bytes
+        const suffix = Number(range[2]);
+        if (!Number.isSafeInteger(suffix) || suffix <= 0) {
+          return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+        }
+        start = Math.max(0, size - suffix); // suffix range: last N bytes
       }
-      if (start > end || start >= size) {
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size) {
         return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
       }
       status = 206;

@@ -39,6 +39,14 @@ describe('update check', () => {
     expect(await checkForUpdate('0.1.0', limited)).toBeNull();
     const ok = (() => Promise.resolve(Response.json([release('v0.2.0')]))) as unknown as typeof fetch;
     expect((await checkForUpdate('0.1.0', ok))?.version).toBe('0.2.0');
+    const redirected = (() => {
+      const res = Response.json([release('v0.2.0')]);
+      Object.defineProperty(res, 'url', { value: 'https://evil.example/releases' });
+      return Promise.resolve(res);
+    }) as unknown as typeof fetch;
+    expect(await checkForUpdate('0.1.0', redirected)).toBeNull();
+    const huge = (() => Promise.resolve(new Response('[]', { headers: { 'content-length': String(5 * 1024 * 1024) } }))) as unknown as typeof fetch;
+    expect(await checkForUpdate('0.1.0', huge)).toBeNull();
   });
 
   it('accepts the repository however GitHub writes its name', () => {

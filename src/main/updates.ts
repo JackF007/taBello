@@ -84,6 +84,8 @@ export function newestRelease(releases: unknown, current: string): UpdateInfo | 
   return best;
 }
 
+const MAX_RELEASES_BYTES = 2 * 1024 * 1024;
+
 /** Asks GitHub for the releases; any failure (offline, rate limit) simply means "nothing new". */
 export async function checkForUpdate(current: string, fetch: typeof globalThis.fetch): Promise<UpdateInfo | null> {
   try {
@@ -95,6 +97,9 @@ export async function checkForUpdate(current: string, fetch: typeof globalThis.f
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) return null;
+    if (response.url && !response.url.startsWith('https://api.github.com/')) return null;
+    const length = Number(response.headers.get('content-length') ?? '0');
+    if (Number.isFinite(length) && length > MAX_RELEASES_BYTES) return null;
     return newestRelease(await response.json(), current);
   } catch {
     return null;

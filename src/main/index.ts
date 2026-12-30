@@ -111,6 +111,13 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('web-contents-created', (_event, contents) => {
     contents.on('will-attach-webview', (event) => event.preventDefault());
+    contents.on('will-navigate', (event, url) => {
+      if (!isTrustedUrl(url)) event.preventDefault();
+    });
+    contents.on('will-redirect', (event, url) => {
+      if (!isTrustedUrl(url)) event.preventDefault();
+    });
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   });
 
   app.on('second-instance', () => {
@@ -129,9 +136,10 @@ if (!app.requestSingleInstanceLock()) {
       if (details.reason !== 'clean-exit' && details.reason !== 'killed') log('error', `${details.name ?? details.type} stopped: ${details.reason} (exit code ${details.exitCode})`);
     });
 
-    // TaBello never needs camera, microphone, notifications, etc.; only the video's full-screen button.
+    // TaBello never needs camera, microphone, USB/HID, notifications, etc.; only the video's full-screen button.
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => callback(permission === 'fullscreen'));
     session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === 'fullscreen');
+    session.defaultSession.setDevicePermissionHandler(() => false);
 
     const baseUrl = DEV_SERVER_URL ?? APP_URL;
     activityWidget = new ActivityWidgetController({

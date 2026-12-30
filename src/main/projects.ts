@@ -55,7 +55,9 @@ function isValidTracks(value: unknown): value is TrackInfo[] {
   );
 }
 
-const isTimes = (value: unknown): value is number[] => Array.isArray(value) && value.every((t) => typeof t === 'number' && Number.isFinite(t) && t >= 0);
+const MAX_CLICKS = 100_000;
+const isTimes = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.length <= MAX_CLICKS && value.every((t) => typeof t === 'number' && Number.isFinite(t) && t >= 0);
 export function isClickTrack(value: unknown): value is ClickTrack {
   if (typeof value !== 'object' || value === null) return false;
   const { clicks, accents, period } = value as Record<string, unknown>;

@@ -66,6 +66,8 @@ describe('projects persistence and validation', () => {
     expect(projects.isValidVision({ version: 2, frames: 1, closeUps: 0, windows: [], tab: badNote({ line: 6, fret: 1, tied: false }) })).toBe(false);
     expect(projects.isValidVision({ version: 2, frames: 1, closeUps: 0, windows: [], tab: badNote({ line: 0, fret: 25, tied: false }) })).toBe(false);
     expect(projects.isValidVision({ version: 2, frames: 1, closeUps: 0, windows: [], tab: { ...tab, bars: [{ start: 4, end: 2, columns: [] }] } })).toBe(false);
+    expect(projects.isClickTrack({ clicks: [0, 0.5], accents: [0], period: 0.5 })).toBe(true);
+    expect(projects.isClickTrack({ clicks: Array(100_001).fill(0), accents: [], period: 0.5 })).toBe(false);
   });
 
   it('creates, renames, versions, and handles concurrent writes atomically without corruption', async () => {

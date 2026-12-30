@@ -17,7 +17,10 @@ export interface StemWriter {
   abort(): Promise<void>;
 }
 
+const SAFE_PART = /^[a-z0-9_-]+$/i;
+
 export function stemFile(dir: string, part: string): string {
+  if (!SAFE_PART.test(part)) throw new Error(`Invalid stem part name: ${part}`);
   return path.join(dir, `${part}.flac`);
 }
 
@@ -28,7 +31,7 @@ export async function createStemWriter(ffmpegPath: string, dir: string, parts: r
     const child = spawn(
       ffmpegPath,
       ['-hide_banner', '-loglevel', 'error', '-f', 'f32le', '-ar', String(sampleRate), '-ac', '1', '-i', 'pipe:0', '-ar', '22050', '-sample_fmt', 's16', '-c:a', 'flac', '-y', stemFile(dir, part)],
-      { stdio: ['pipe', 'ignore', 'pipe'] },
+      { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true },
     );
     const encoder = { child, energy: 0, error: '', done: new Promise<number | null>((resolve) => child.once('close', resolve)) };
     child.stderr?.setEncoding('utf8');
